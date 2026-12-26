@@ -56,7 +56,7 @@ test('client bundle registers dictionaries, styles and all four slots', async ()
   const zh = dicts.find(d => d.locale === 'zh').dict
   const en = dicts.find(d => d.locale === 'en').dict
   assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort())
-  for (const key of ['approval.allowOnce', 'approval.allowSession', 'approval.allowPermanent', 'approval.reject', 'approval.script.normal', 'approval.script.full', 'session.title', 'session.expand', 'session.collapse', 'config.whitelist.title', 'config.blacklist.title', 'config.wildcardHint', 'config.wildcardExample']) {
+  for (const key of ['approval.allowOnce', 'approval.allowSession', 'approval.allowPermanent', 'approval.reject', 'approval.script.normal', 'approval.script.full', 'session.title', 'session.expand', 'session.collapse', 'config.whitelist.title', 'config.blacklist.title', 'config.wildcardHint', 'config.wildcardExample', 'config.unsaved']) {
     assert.equal(typeof zh[key], 'string')
     assert.equal(typeof en[key], 'string')
   }

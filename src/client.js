@@ -94,6 +94,7 @@ window.__ModuleLoader__.load({
       'config.save': '保存设置',
       'config.saving': '保存中…',
       'config.saved': '设置已保存',
+      'config.unsaved': '有未保存的修改，保存后立即生效',
       'config.invalidTimeout': '超时需为 3–120 秒',
       'config.invalidModel': '不使用会话模型时，请填写提供方和模型',
       'config.invalidProvider': '提供方和模型不能超过 200 个字符',
@@ -216,6 +217,7 @@ window.__ModuleLoader__.load({
       'config.save': 'Save settings',
       'config.saving': 'Saving…',
       'config.saved': 'Settings saved',
+      'config.unsaved': 'Unsaved changes — save to apply immediately',
       'config.invalidTimeout': 'Timeout must be between 3 and 120 seconds',
       'config.invalidModel': 'Enter a provider and model when not using the session model',
       'config.invalidProvider': 'Provider and model must be at most 200 characters',
@@ -331,6 +333,8 @@ window.__ModuleLoader__.load({
 .aa-item-tags{display:flex;flex-wrap:wrap;gap:4px}
 .aa-config{display:flex;flex-direction:column;gap:16px;width:100%;max-width:920px;padding:2px 0 24px}
 .aa-config-head{display:flex;flex-direction:column;gap:4px}
+.aa-config-head-row{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;width:100%}
+.aa-config-head-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .aa-config-title{font-size:16px;font-weight:600;margin:0}
 .aa-config-subtitle{margin:0;color:var(--dsw-alias-label-secondary,#5c6270);font-size:13px;line-height:20px}
 .aa-section{border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.22));border-radius:12px;padding:14px 16px;background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-bg-base,transparent));display:flex;flex-direction:column;gap:10px}
@@ -1045,8 +1049,20 @@ window.__ModuleLoader__.load({
 
       return h('div', { className: 'aa-root aa-config', 'data-dsh-auto-approval': 'config-page' },
         h('div', { className: 'aa-config-head' },
-          h('h2', { className: 'aa-config-title' }, t('config.title')),
-          h('p', { className: 'aa-config-subtitle' }, t('config.subtitle')),
+          h('div', { className: 'aa-config-head-row' },
+            h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px', minWidth: 0, flex: '1 1 260px' } },
+              h('h2', { className: 'aa-config-title' }, t('config.title')),
+              h('p', { className: 'aa-config-subtitle' }, t('config.subtitle')),
+            ),
+            h('div', { className: 'aa-config-head-actions' },
+              dirty ? h('span', { className: 'aa-note', 'data-unsaved': 'true' }, t('config.unsaved')) : null,
+              h('button', {
+                type: 'button', className: 'aa-btn aa-btn-primary', 'data-save-settings': 'top',
+                disabled: saving || !dirty, onClick: () => void saveSettings(),
+              }, saving ? t('config.saving') : t('config.save')),
+              notice ? h('span', { className: notice.kind === 'error' ? 'aa-error' : 'aa-success', role: notice.kind === 'error' ? 'alert' : 'status' }, notice.text) : null,
+            ),
+          ),
         ),
         config.canPersist === false ? h('p', { className: 'aa-error' }, t('config.cannotPersist')) : null,
         h('section', { className: 'aa-section', 'data-config-section': 'level' },
