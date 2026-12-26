@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- 许可改为 **MITNC-1.1（MIT + No Capture License）**：`LICENSE` 采用官方 v1.1 全文并将版权人更新为 `dsh-auto-approval contributors`；`package.json` 的 `license` 按 npm 自定义许可写法设为 `SEE LICENSE IN LICENSE`，README 补充许可说明与 SPDX `LicenseRef-MITNC-1.1`。
+- 许可改为 **MITNC-1.1（MIT + No Capture License）**：`LICENSE` 采用官方 v1.1 全文并将版权人更新为 `suishixingkong`；`package.json` 的 `license` 按 npm 自定义许可写法设为 `SEE LICENSE IN LICENSE`，README 补充许可说明与 SPDX `LicenseRef-MITNC-1.1`。
 
 ## 0.1.0 — 2026-12-26
 

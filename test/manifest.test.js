@@ -26,7 +26,7 @@ test('manifest declares bundle, client, exports and DSH engine compatibility', (
   const license = readFileSync(path.join(root, 'LICENSE'), 'utf8')
   assert.match(license, /^MIT \+ No Capture License \(MITNC-1\.1\)/)
   assert.match(license, /SPDX-License-Identifier: LicenseRef-MITNC-1\.1/)
-  assert.match(license, /Copyright \(c\) 2026 dsh-auto-approval contributors/)
+  assert.match(license, /Copyright \(c\) 2026 suishixingkong/)
   assert.doesNotMatch(license, /The Shop/)
 })
 

@@ -1,5 +1,7 @@
 # dsh-auto-approval
 
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)
+
 DeepSeek Harness（DSH）自动审批插件：把每一次审批请求统一提炼成「程序名 + 参数列表」，支持分级自动审批、永久白/黑名单、会话允许列表、目录/域名/同插件范围扩展、脚本普通/全量允许，以及可选的 LLM 模型审批。
 
 - 声明兼容 DSH `>=0.3.0-rc.2`（`engines.dsh`；按 DSH 的 `includePrerelease` 语义接受 `0.3.0-rc.2`、`0.3.0-rc.3`、`0.3.0`、`0.3.x`、`0.4+`、`1.x`，不包含 `0.3.0-rc.1` / `0.3.0-alpha.*` 及更早版本）
@@ -265,6 +267,6 @@ dsh-auto-approval/
 
 ## 许可
 
-本项目采用 **MITNC-1.1（MIT + No Capture License）**，SPDX 标识为 `LicenseRef-MITNC-1.1`。完整条款与版权声明见 [LICENSE](LICENSE)，版权人为 `dsh-auto-approval contributors`。
+本项目采用 **MITNC-1.1（MIT + No Capture License）**，SPDX 标识为 `LicenseRef-MITNC-1.1`。完整条款与版权声明见 [LICENSE](LICENSE)，版权人为 `suishixingkong`。
 
 说明：`MITNC-1.1` 是 **source-available（源码可见）许可，不是 OSI 开源许可**；其中 `NC` 指 **No Capture**，不是 NonCommercial。商业使用、修改、再分发与转售对非 Excluded Party 仍然允许，具体排除范围、安全港、通知保留与终止/恢复条件以 `LICENSE` 全文为准。由于它不是标准 SPDX 开源许可，npm 清单使用 `"license": "SEE LICENSE IN LICENSE"` 指向随包附带的许可全文。

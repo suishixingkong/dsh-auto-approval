@@ -134,5 +134,5 @@ npm pack --dry-run --json
 - 功能实现：15 项需求均映射到代码与自动化测试；核心逻辑、Host 接线、客户端 bundle 注册、打包清单、UX 审查问题修复与兼容范围通过验证。
 - 安装：DSH desktop profile 中 `include:dsh-auto-approval` 处于 `active`，4 个客户端槽位 active。
 - 兼容性：`engines.dsh: >=0.3.0-rc.2`，使用 DSH 同语义的 `includePrerelease` 断言覆盖 `0.3.0-rc.2` 与 v0.3.0 及以上；实际运行验证版本为 `0.3.0-rc.3`；`0.3.0-rc.2` 完成实际发布包 API 静态核对，`0.4.0-alpha.1` 完成升级指南/API 审计。
-- 许可：采用 **MITNC-1.1（MIT + No Capture License，SPDX `LicenseRef-MITNC-1.1`）**。上游 v1.1 `LICENSE` 的 SHA-256 为 `0949c23956044756098dd944286457dcaceb2d894a81a5b9e5705468c3a9b35b`，仅将版权人行替换为 `Copyright (c) 2026 dsh-auto-approval contributors`；`package.json` 使用 `"license": "SEE LICENSE IN LICENSE"`。清单测试校验许可标题、SPDX 行与版权人。
+- 许可：采用 **MITNC-1.1（MIT + No Capture License，SPDX `LicenseRef-MITNC-1.1`）**。上游 v1.1 `LICENSE` 的 SHA-256 为 `0949c23956044756098dd944286457dcaceb2d894a81a5b9e5705468c3a9b35b`，仅将版权人行替换为 `Copyright (c) 2026 suishixingkong`；`package.json` 使用 `"license": "SEE LICENSE IN LICENSE"`。清单测试校验许可标题、SPDX 行与版权人。
 - 待人工目视：实际浏览器中的 UI 渲染与交互点击（受 CUA 授权超时限制，非代码/安装失败）。
