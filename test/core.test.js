@@ -139,6 +139,13 @@ test('paths: workspace/system/privacy classification', () => {
   assert.equal(privacyPathReason(path.join(WS, 'Documents', 'x.txt'), WS), undefined)
   assert.equal(privacyPathReason(PRIV, WS) !== undefined, true)
   assert.equal(privacyPathReason(path.join(WS, '.env'), WS), undefined)
+  assert.equal(
+    privacyPathReason(path.join(HOME, 'Desktop', 'test', 'dsh-memory', 'src', 'index.js'), WS),
+    undefined,
+    'a project folder on Desktop is not personal privacy data by location alone',
+  )
+  assert.notEqual(privacyPathReason(path.join(HOME, 'Desktop', 'secrets.json'), WS), undefined)
+  assert.notEqual(privacyPathReason(path.join(HOME, 'Desktop', 'id_rsa'), WS), undefined)
   assert.equal(deletionRootReason(WS, WS) !== undefined, true)
   assert.equal(deletionRootReason(path.join(WS, 'dist'), WS), undefined)
   assert.equal(resolveUserPath('./a/../b', WS), path.join(WS, 'b'))
@@ -268,6 +275,33 @@ test('high level: allows non-dangerous network/plugin/other commands, blocks hig
   assert.equal(allScriptCommandsAutoAllowed(downloadExec, s).allowed, false)
   const rmRoot = parseScript('rm -rf /', { shell: 'posix', cwd: WS, workspace: WS })
   assert.equal(commandRiskReasons(rmRoot[0], { workspace: WS }).length > 0, true)
+})
+
+test('high level auto-allows the read-only git inspection script shown in the reported card', () => {
+  const scriptText = "Write-Output '---branch/status---'; git status --short --branch; Write-Output '---recent log---'; git log --oneline --decorate -8; Write-Output '---remotes---'; git remote -v; Write-Output '---diff stat---'; git diff --stat; Write-Output '---config user---'; git config user.name; git config user.email"
+  const op = opFromTool('pwsh', { command: scriptText })
+  assert.equal(op.commands.length, 11)
+  const high = allScriptCommandsAutoAllowed(op, state({ level: 'high' }))
+  assert.equal(high.allowed, true, high.reason)
+  const low = allScriptCommandsAutoAllowed(op, state({ level: 'low' }))
+  assert.equal(low.allowed, false)
+  const full = evaluateAtomic(op, state({ level: 'low', fullAccess: true }))
+  assert.equal(full.decision, 'allow')
+
+  // The reported card ran with workdir outside the session workspace but in a
+  // sibling project folder on Desktop. That is ordinary project data, not
+  // personal privacy data, so high level must allow it and avoid a false prompt.
+  const siblingProject = path.join(HOME, 'Desktop', 'test', 'dsh-memory')
+  const inSiblingProject = opFromTool('pwsh', { command: scriptText, workdir: siblingProject })
+  const siblingHigh = allScriptCommandsAutoAllowed(inSiblingProject, state({ level: 'high' }))
+  assert.equal(siblingHigh.allowed, true, siblingHigh.reason)
+  assert.equal(allScriptCommandsAutoAllowed(inSiblingProject, state({ level: 'low' })).allowed, false)
+
+  const npmCheckText = 'npm run check > "$env:TEMP\\dsh-memory-commit-check.txt" 2>&1; $code=$LASTEXITCODE; Select-String -Path "$env:TEMP\\dsh-memory-commit-check.txt" -Pattern \'^x|Error:\' -Encoding UTF8 | Select-Object -Last 20 | ForEach-Object { $_.Line }; exit $code'
+  const npmCheck = opFromTool('pwsh', { command: npmCheckText, workdir: siblingProject })
+  const npmHigh = allScriptCommandsAutoAllowed(npmCheck, state({ level: 'high' }))
+  assert.equal(npmHigh.allowed, true, npmHigh.reason)
+  assert.equal(allScriptCommandsAutoAllowed(npmCheck, state({ level: 'medium' })).allowed, false)
 })
 
 test('full access allows all non-blacklisted operations (except scripts need per-command blacklist)', () => {

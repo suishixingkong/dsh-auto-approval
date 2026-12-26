@@ -438,6 +438,45 @@ test('enabling LLM approval immediately re-evaluates pending manual requests', a
   assert.equal((await pendingAfter(h.manager)).length, 0)
 })
 
+test('pending cards settle when session full access or level changes outside this manager', async () => {
+  // Full-access switch is a session policy change, not a plugin Config edit.
+  let h = createHarness()
+  let fetchOp = opFor('web_fetch', { url: 'https://example.com/docs' })
+  let p = h.manager.handleApprovalRequest(reqFor(h, fetchOp, 'f1'))
+  assert.equal((await pendingAfter(h.manager)).length, 1)
+  h.fullAccess.value = true
+  assert.equal(await h.manager.reconcilePending({ sessionId: 'session-1', allowLlm: false }), 1)
+  assert.equal(await p, 'allowed-once')
+  assert.equal((await pendingAfter(h.manager)).length, 0)
+
+  // A level committed externally (loader/volatile path without updateSettings) is
+  // honored by the same deterministic pass used from the state polling endpoint.
+  h = createHarness()
+  const scriptOp = opFor('pwsh', { command: `Get-Content ${OUTSIDE}` })
+  p = h.manager.handleApprovalRequest(reqFor(h, scriptOp, 's1'))
+  assert.equal((await pendingAfter(h.manager)).length, 1)
+  assert.equal(await h.manager.reconcilePending({ sessionId: 'other-session', allowLlm: false }), 0)
+  assert.equal((await pendingAfter(h.manager)).length, 1)
+  h.store.level = 'high'
+  assert.equal(await h.manager.reconcilePending({ sessionId: 'session-1', allowLlm: false }), 1)
+  assert.equal(await p, 'allowed-once')
+  assert.equal((await pendingAfter(h.manager)).length, 0)
+
+  // Polling reconciliation must not call the model again for an uncertain card.
+  h = createHarness({ level: 'low', llmEnabled: true })
+  const outside = opFor('read', { file_path: OUTSIDE })
+  p = h.manager.handleApprovalRequest(reqFor(h, outside, 'u1'))
+  await pendingAfter(h.manager)
+  assert.equal(h.judgeCalls.length, 1)
+  assert.equal(await h.manager.reconcilePending({ sessionId: 'session-1', allowLlm: false }), 0)
+  assert.equal(h.judgeCalls.length, 1)
+  assert.equal((await pendingAfter(h.manager)).length, 1)
+  h.fullAccess.value = true
+  assert.equal(await h.manager.reconcilePending({ sessionId: 'session-1', allowLlm: false }), 1)
+  assert.equal(await p, 'allowed-once')
+  assert.equal(h.judgeCalls.length, 1)
+})
+
 test('script ordinary approval uses fresh rules between subcommands', async () => {
   const h = createHarness()
   const base = path.dirname(OUTSIDE)

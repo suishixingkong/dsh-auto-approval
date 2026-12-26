@@ -381,12 +381,19 @@ export class ApprovalManager {
   /**
    * Re-evaluate every pending manual request against the latest configuration.
    * Called after config edits and available to tests/host listeners.
+   * A `sessionId` restricts the pass to that session; `allowLlm: false` limits
+   * it to deterministic checks (used by the UI polling endpoint, where an
+   * unresolved uncertain verdict must not trigger a model call every 600ms).
    */
   async reconcilePending(options = {}) {
     if (this.disposed) return 0
+    const sessionId = options.sessionId === undefined || options.sessionId === null
+      ? undefined
+      : String(options.sessionId)
     let settled = 0
     for (const entry of [...this.pending.values()]) {
       if (this.pending.get(entry.id) !== entry) continue
+      if (sessionId !== undefined && entry.sessionId !== sessionId) continue
       try {
         if (await this.settlePendingEntry(entry, options)) settled += 1
       } catch (err) {

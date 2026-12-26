@@ -107,7 +107,12 @@ const PROTECTED_HOME_DIRS = [
   'AppData/Local/Google/Chrome', 'AppData/Local/Microsoft/Edge', 'AppData/Local/BraveSoftware',
   'AppData/Roaming/Mozilla/Firefox', 'AppData/Roaming/Microsoft/Credentials',
   'AppData/Local/Microsoft/Credentials', 'AppData/Roaming/Thunderbird',
-  'Documents', 'Desktop', 'Downloads', 'Pictures', 'Videos', 'Music', 'OneDrive', 'Dropbox',
+  // Desktop is intentionally not a blanket private directory: developers keep
+  // projects there (often in sibling folders outside the current workspace).
+  // Sensitive names such as .env, keys, credentials and browser profiles below
+  // are still protected, as are Documents/Downloads/Pictures/Videos/Music and
+  // other dedicated personal-data stores.
+  'Documents', 'Downloads', 'Pictures', 'Videos', 'Music', 'OneDrive', 'Dropbox',
   'Library/Mail', 'Library/Messages', 'Library/Safari', 'Library/Keychains', 'Library/Cookies',
 ]
 

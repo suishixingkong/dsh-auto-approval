@@ -432,3 +432,38 @@ test('host wiring: loader/volatile-update immediately re-evaluates already-pendi
     assert.equal((await pendingOf(h)).length, 0)
   } finally { await h.close() }
 })
+
+test('host wiring: GET /state settles stale cards after full access or level changes bypass plugin config edits', async () => {
+  const h = await setup()
+  try {
+    // A low-level outside read leaves a manual card visible.
+    await h.preExecute({ name: 'read', arguments: { file_path: OUTSIDE }, callId: 'poll-1' })
+    const first = h.requestApproval({ name: 'read', callId: 'poll-1', reason: 'outside file' })
+    assert.equal((await pendingOf(h)).length, 1)
+
+    // Switching the existing session to Harness full access must dismiss it automatically.
+    h.state.fullAccess = true
+    h.approval.config.policy = 'never'
+    const afterFull = await h.api('/state?sessionId=session-1')
+    assert.equal(afterFull.status, 200)
+    assert.equal(afterFull.body.pending.length, 0)
+    assert.equal(await first, 'allowed-once')
+
+    // Return to ask + low, then switch only the plugin level via an external
+    // loader-style write (no updateSettings call). The poll endpoint re-evaluates
+    // the pending script with the new level and settles it without a click.
+    h.state.fullAccess = false
+    h.approval.config.policy = 'ask'
+    const gitStatusScript = "Write-Output '---branch/status---'; git status --short --branch; Write-Output '---recent log---'; git log --oneline --decorate -8; Write-Output '---remotes---'; git remote -v; Write-Output '---diff stat---'; git diff --stat; Write-Output '---config user---'; git config user.name; git config user.email"
+    const siblingProject = path.join(os.homedir(), 'Desktop', 'test', 'dsh-memory')
+    const scriptCall = { name: 'pwsh', callId: 'poll-2', arguments: { command: gitStatusScript, workdir: siblingProject } }
+    await h.preExecute(scriptCall)
+    const second = h.requestApproval({ name: 'pwsh', callId: 'poll-2', reason: 'outside read script' })
+    assert.equal((await pendingOf(h)).length, 1)
+    h.store.level = 'high'
+    const afterHigh = await h.api('/state?sessionId=session-1')
+    assert.equal(afterHigh.status, 200)
+    assert.equal(afterHigh.body.pending.length, 0)
+    assert.equal(await second, 'allowed-once')
+  } finally { await h.close() }
+})

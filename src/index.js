@@ -370,6 +370,19 @@ export function apply(ctx, config) {
           sessionId = requireSessionId(raw, res)
           if (sessionId === undefined) return
         }
+        // Permission presets, sandbox modes and approval policies live on the
+        // session, not in this plugin's Config. Re-check visible cards
+        // deterministically before reporting them: switching an existing
+        // session to Harness full access (or another level committed by the
+        // loader) must dismiss a stale manual card instead of asking the user
+        // to answer an operation that is already allowed.
+        if (sessionId && manager.pendingForSession(sessionId).length > 0) {
+          try {
+            await manager.reconcilePending({ sessionId, allowLlm: false })
+          } catch (err) {
+            console.error('[dsh-auto-approval] state poll reconciliation failed', err)
+          }
+        }
         sendJson(res, 200, { ok: true, ...manager.stateFor(sessionId) })
       },
     }), 'dsh-auto-approval: state route')
