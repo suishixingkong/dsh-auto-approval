@@ -56,7 +56,7 @@ test('client bundle registers dictionaries, styles and all four slots', async ()
   const zh = dicts.find(d => d.locale === 'zh').dict
   const en = dicts.find(d => d.locale === 'en').dict
   assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort())
-  for (const key of ['approval.allowOnce', 'approval.allowSession', 'approval.allowPermanent', 'approval.reject', 'approval.script.normal', 'approval.script.full', 'session.title', 'session.expand', 'session.collapse', 'config.whitelist.title', 'config.blacklist.title', 'config.wildcardHint', 'config.wildcardExample', 'config.unsaved']) {
+  for (const key of ['approval.allowOnce', 'approval.allowSession', 'approval.allowPermanent', 'approval.reject', 'approval.script.normal', 'approval.script.full', 'session.title', 'session.expand', 'session.collapse', 'config.whitelist.title', 'config.blacklist.title', 'config.wildcardHint', 'config.wildcardExample', 'config.collapseList', 'config.expandList', 'config.unsaved']) {
     assert.equal(typeof zh[key], 'string')
     assert.equal(typeof en[key], 'string')
   }
@@ -95,6 +95,23 @@ test('client bundle registers dictionaries, styles and all four slots', async ()
   assert.deepEqual(expanded, { long: true, text: longCommand, truncated: false })
   assert.equal(moduleExports.getSessionEntryView('a\n'.repeat(40), false).long, true)
   assert.equal(moduleExports.getSessionEntryView('a\nb', false).long, false)
+
+  // Whitelist/blacklist rule descriptions use the same collapse rules as session entries:
+  // long rule text is truncated by default and expands back to the complete string on demand.
+  assert.equal(typeof moduleExports.getRuleEntryView, 'function')
+  const longRule = 'node ［install；--registry；https://registry.example.com/very/long/path/ | --verbose | --filter=**/*.js | --timeout=120000］'
+  assert.ok(longRule.length > 64)
+  const ruleCollapsed = moduleExports.getRuleEntryView(longRule, false)
+  assert.equal(ruleCollapsed.long, true)
+  assert.equal(ruleCollapsed.truncated, true)
+  assert.equal(ruleCollapsed.text.endsWith('…'), true)
+  assert.ok(ruleCollapsed.text.length <= 65)
+  assert.notEqual(ruleCollapsed.text, longRule)
+  assert.deepEqual(moduleExports.getRuleEntryView(longRule, true), { long: true, text: longRule, truncated: false })
+  const shortRule = 'node ［*］ · * 匹配任意多个参数'
+  assert.deepEqual(moduleExports.getRuleEntryView(shortRule, false), { long: false, text: shortRule, truncated: false })
+  assert.equal(moduleExports.getRuleEntryView('x'.repeat(65), false).long, true)
+  assert.equal(moduleExports.getRuleEntryView('x'.repeat(64), false).long, false)
 
   // Multi-argument wildcard token survives the client-side params splitter unfiltered.
   assert.equal(typeof moduleExports.splitParamInput, 'function')

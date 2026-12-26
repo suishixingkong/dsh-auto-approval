@@ -14,6 +14,7 @@ window.__ModuleLoader__.load({
     const NS = 'dsh-auto-approval'
     const ROUTE = '/dsh-auto-approval'
     const SESSION_ENTRY_PREVIEW_LIMIT = 64
+    const RULE_ENTRY_PREVIEW_LIMIT = 64
 
     const zh = {
       'panel.title': '自动审批',
@@ -136,6 +137,8 @@ window.__ModuleLoader__.load({
       'config.summaryBlacklist': '黑名单',
       'config.summaryLlmOn': '模型审批：开启',
       'config.summaryLlmOff': '模型审批：关闭',
+      'config.collapseList': '收起名单',
+      'config.expandList': '展开名单',
       'common.retry': '重试',
     }
     const en = {
@@ -259,6 +262,8 @@ window.__ModuleLoader__.load({
       'config.summaryBlacklist': 'Blacklist',
       'config.summaryLlmOn': 'LLM review: on',
       'config.summaryLlmOff': 'LLM review: off',
+      'config.collapseList': 'Collapse list',
+      'config.expandList': 'Expand list',
       'common.retry': 'Retry',
     }
 
@@ -326,6 +331,7 @@ window.__ModuleLoader__.load({
 .aa-panel-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .aa-panel-title{font-weight:600;font-size:13px}
 .aa-list{display:flex;flex-direction:column;gap:6px}
+.aa-list[hidden]{display:none}
 .aa-item{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.22));border-radius:9px;padding:7px 9px;background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-bg-base,transparent));min-width:0}
 .aa-item-main{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1}
 .aa-item-desc{font-size:12px;line-height:18px;overflow-wrap:anywhere;word-break:break-word}
@@ -339,6 +345,8 @@ window.__ModuleLoader__.load({
 .aa-config-subtitle{margin:0;color:var(--dsw-alias-label-secondary,#5c6270);font-size:13px;line-height:20px}
 .aa-section{border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.22));border-radius:12px;padding:14px 16px;background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-bg-base,transparent));display:flex;flex-direction:column;gap:10px}
 .aa-section-head{display:flex;flex-direction:column;gap:3px}
+.aa-section-head-row{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.aa-section-head-row .aa-btn{flex:0 0 auto}
 .aa-section-title{font-size:14px;font-weight:600;margin:0}
 .aa-section-desc{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,#5c6270);margin:0}
 .aa-level-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:8px}
@@ -697,6 +705,10 @@ window.__ModuleLoader__.load({
       return { long: true, text: flat.slice(0, limit).trimEnd() + '…', truncated: true }
     }
 
+    function ruleEntryView(description, expanded, limit = RULE_ENTRY_PREVIEW_LIMIT) {
+      return sessionEntryView(description, expanded, limit)
+    }
+
     function SessionAllowlistSection(props) {
       const sessionId = props.sessionId || (props.session && props.session.id)
       const t = typeof props.t === 'function' ? props.t : fallbackT
@@ -805,6 +817,8 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(null)
       const [error, setError] = useState(null)
       const [success, setSuccess] = useState(null)
+      const [expandedKeys, setExpandedKeys] = useState(() => new Set())
+      const [listExpanded, setListExpanded] = useState(true)
       const isWhitelist = listName === 'whitelist'
       const programKey = program.trim().toLowerCase()
       const isScriptProgram = SCRIPT_PROGRAMS.has(programKey)
@@ -816,6 +830,15 @@ window.__ModuleLoader__.load({
       const countMismatch = programKey !== '' && expectedCount !== undefined && !hasMultiWildcard && patternCount !== expectedCount
 
       const clearMessages = () => { setError(null); setSuccess(null) }
+
+      const toggleExpanded = (key) => {
+        setExpandedKeys(prev => {
+          const next = new Set(prev)
+          if (next.has(key)) next.delete(key)
+          else next.add(key)
+          return next
+        })
+      }
 
       const add = async () => {
         if (busy !== null) return
@@ -838,6 +861,7 @@ window.__ModuleLoader__.load({
           const data = await postJson('/rules', { list: listName, action: 'add', rule })
           onConfig(data.config)
           setProgram(''); setParams(''); setScriptMode('')
+          setListExpanded(true)
           setSuccess(t('config.added'))
         } catch (err) {
           setError(messageOf(err))
@@ -905,27 +929,51 @@ window.__ModuleLoader__.load({
         }, busy === 'add' ? t('config.adding') : t('config.add')),
       ))
 
-      const rows = (entries || []).map(entry => h('div', { key: entry.key, className: 'aa-item', 'data-rule-key': entry.key },
-        h('div', { className: 'aa-item-main' },
-          h('div', { className: 'aa-item-desc' }, entry.description || entry.program),
-          h('div', { className: 'aa-item-tags' },
-            entry.scriptMode === 'full' ? h('span', { key: 'f', className: 'aa-badge aa-badge-warn' }, t('config.scriptMode.full')) : null,
-            entry.scriptMode === 'normal' ? h('span', { key: 'n', className: 'aa-badge' }, t('config.scriptMode.normal')) : null,
+      const listId = 'aa-rule-list-' + listName
+      const rows = (entries || []).map((entry, index) => {
+        const entryKey = entry.key || ('idx-' + index)
+        const fullDescription = entry.description || entry.program || ''
+        const expanded = expandedKeys.has(entryKey)
+        const view = ruleEntryView(fullDescription, expanded)
+        const descId = 'aa-rule-desc-' + listName + '-' + String(entryKey).replace(/[^A-Za-z0-9_-]/g, '-')
+        return h('div', { key: entryKey, className: 'aa-item', 'data-rule-key': entry.key },
+          h('div', { className: 'aa-item-main' },
+            h('div', {
+              id: descId, className: 'aa-item-desc' + (view.long && expanded ? ' aa-item-desc-expanded' : ''),
+              'data-entry-text': view.truncated ? 'collapsed' : 'full',
+            }, view.text),
+            view.long ? h('button', {
+              type: 'button', className: 'aa-btn aa-btn-small aa-entry-toggle',
+              'aria-expanded': expanded, 'aria-controls': descId,
+              'aria-label': (expanded ? t('session.collapse') : t('session.expand')) + ' ' + (entry.program || ''),
+              onClick: () => toggleExpanded(entryKey),
+            }, expanded ? t('session.collapse') : t('session.expand')) : null,
+            h('div', { className: 'aa-item-tags' },
+              entry.scriptMode === 'full' ? h('span', { key: 'f', className: 'aa-badge aa-badge-warn' }, t('config.scriptMode.full')) : null,
+              entry.scriptMode === 'normal' ? h('span', { key: 'n', className: 'aa-badge' }, t('config.scriptMode.normal')) : null,
+            ),
           ),
-        ),
-        h('button', {
-          type: 'button', className: 'aa-btn aa-btn-small aa-btn-link', disabled: busy !== null,
-          'aria-label': t('config.delete') + ' ' + (entry.description || entry.program || ''),
-          onClick: () => void remove(entry),
-        }, busy === entry.key ? t('config.deleting') : t('config.delete')),
-      ))
+          h('button', {
+            type: 'button', className: 'aa-btn aa-btn-small aa-btn-link', disabled: busy !== null,
+            'aria-label': t('config.delete') + ' ' + fullDescription,
+            onClick: () => void remove(entry),
+          }, busy === entry.key ? t('config.deleting') : t('config.delete')),
+        )
+      })
 
       return h('section', { className: 'aa-section', 'data-rule-list': listName },
         h('div', { className: 'aa-section-head' },
-          h('h3', { className: 'aa-section-title' }, t('config.' + listName + '.title') + ' · ' + (entries || []).length),
+          h('div', { className: 'aa-section-head-row' },
+            h('h3', { className: 'aa-section-title' }, t('config.' + listName + '.title') + ' · ' + (entries || []).length),
+            rows.length > 0 ? h('button', {
+              type: 'button', className: 'aa-btn aa-btn-small', 'data-rule-list-toggle': listName,
+              'aria-expanded': listExpanded, 'aria-controls': listId,
+              onClick: () => setListExpanded(expanded => !expanded),
+            }, listExpanded ? t('config.collapseList') : t('config.expandList')) : null,
+          ),
           h('p', { className: 'aa-section-desc' }, t('config.' + listName + '.desc')),
         ),
-        rows.length === 0 ? h('p', { className: 'aa-note' }, t('config.empty')) : h('div', { className: 'aa-list' }, ...rows),
+        rows.length === 0 ? h('p', { className: 'aa-note' }, t('config.empty')) : h('div', { id: listId, className: 'aa-list', hidden: !listExpanded }, ...rows),
         h('div', { className: showScriptMode ? 'aa-add-row' : 'aa-add-row aa-add-row-black' }, ...fields),
         h('p', { className: 'aa-note', 'data-pattern-count': patternCount },
           t('config.patternCount') + '：' + patternCount
@@ -1187,6 +1235,7 @@ window.__ModuleLoader__.load({
     exports.apply = apply
     exports.inject = ['slots', 'locale']
     exports.getSessionEntryView = sessionEntryView
+    exports.getRuleEntryView = ruleEntryView
     exports.splitParamInput = splitParamInput
     return module.exports
   },
