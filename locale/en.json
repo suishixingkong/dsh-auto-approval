@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Auto approval",
+    "description": "Tiered automatic approval for DeepSeek Harness with permanent allow/deny lists, a session allowlist and optional LLM review. Manual approval offers allow once, allow in this session, allow permanently or reject; file access can be extended to the file's directory and subdirectories, network access to the URL's domain, and agent-plugin tools to every tool of the same plugin. Scripts support normal allow (approve each subcommand) and full allow (temporarily allow all subcommands except blacklisted ones). The configuration page manages the auto level, LLM settings and allow/deny lists; the session info panel lists and removes session allows."
+  }
+}

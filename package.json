@@ -1,0 +1,68 @@
+{
+  "name": "dsh-auto-approval",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Rule-based automatic approval for DeepSeek Harness: low/medium/high auto levels, permanent allow/deny lists, session grants, directory/domain/plugin scopes, script ordinary/full modes, and optional LLM review.",
+  "license": "SEE LICENSE IN LICENSE",
+  "main": "src/index.js",
+  "icon": "icon.svg",
+  "exports": {
+    ".": "./src/index.js",
+    "./client": "./src/client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "src",
+    "cordis.patch.yml",
+    "locale",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "approval",
+    "auto-approval",
+    "permission",
+    "allowlist",
+    "blacklist",
+    "llm"
+  ],
+  "engines": {
+    "node": ">=22",
+    "dsh": ">=0.3.0-rc.2"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\"",
+    "check": "node --check src/index.js && node --check src/client.js && node --check src/manager.js && node --check src/script.js"
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "^3.19.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-plugin-manager",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-session-panel"
+      ]
+    }
+  },
+  "devDependencies": {
+    "semver": "^7.8.6"
+  }
+}

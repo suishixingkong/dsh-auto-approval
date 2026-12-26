@@ -1,0 +1,15 @@
+# Runtime dependencies installed by npm/pnpm
+node_modules/
+
+# Local package-manager and tooling logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Temporary files and OS metadata
+*.tmp
+*.swp
+.DS_Store
+Thumbs.db

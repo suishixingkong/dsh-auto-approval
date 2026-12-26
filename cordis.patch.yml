@@ -1,0 +1,15 @@
+# dsh-auto-approval bundle patch: inserts the Host plugin row into the profile roster.
+# Host: intercepts tools/pre-execute and approval/request, adds LLM review and loopback HTTP API.
+# Client: manual approval card, session allowlist panel, plugin config page and settings section.
+- insert:
+    - id: dsh-auto-approval
+      name: 'dsh-auto-approval'
+      config:
+        level: low
+        llmEnabled: false
+        llmUseSessionModel: true
+        llmProvider: ''
+        llmModel: ''
+        llmTimeoutMs: 20000
+        whitelist: []
+        blacklist: []
