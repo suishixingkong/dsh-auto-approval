@@ -73,6 +73,8 @@ window.__ModuleLoader__.load({
       'session.scope': '范围授权',
       'session.scriptFull': '脚本全量',
       'session.scriptNormal': '脚本普通',
+      'session.autoApproved': '自动审批',
+      'session.times': '次',
       'config.title': '自动审批',
       'config.nav': '自动审批规则',
       'config.subtitle': '控制自动允许的强度、模型审批和永久白名单 / 黑名单。配置保存后立即生效。',
@@ -198,6 +200,8 @@ window.__ModuleLoader__.load({
       'session.scope': 'Scope grant',
       'session.scriptFull': 'Script full',
       'session.scriptNormal': 'Script normal',
+      'session.autoApproved': 'Auto-approved',
+      'session.times': 'times',
       'config.title': 'Auto approval',
       'config.nav': 'Auto approval rules',
       'config.subtitle': 'Control automatic approval strength, LLM review and the permanent allow/deny lists. Settings take effect immediately after saving.',
@@ -746,7 +750,10 @@ window.__ModuleLoader__.load({
       }
 
       const items = entries.map(entry => {
-        const tags = []
+        const useCount = Number.isFinite(entry.useCount) && entry.useCount >= 0 ? Math.floor(entry.useCount) : 0
+        const tags = [h('span', {
+          key: 'usage-count', className: 'aa-badge aa-badge-ok', 'data-auto-approve-count': String(useCount),
+        }, t('session.autoApproved') + ' ' + useCount + ' ' + t('session.times'))]
         if (entry.scope) tags.push(h('span', { key: 'scope', className: 'aa-badge aa-badge-primary' }, t('session.scope')))
         if (entry.scriptMode === 'full') tags.push(h('span', { key: 'sf', className: 'aa-badge aa-badge-warn' }, t('session.scriptFull')))
         else if (entry.scriptMode === 'normal') tags.push(h('span', { key: 'sn', className: 'aa-badge' }, t('session.scriptNormal')))

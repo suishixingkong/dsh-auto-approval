@@ -232,7 +232,10 @@ test('host wiring: low-level workspace auto, outside manual via HTTP, session al
     await h.preExecute({ name: 'read', arguments: { file_path: OUTSIDE }, callId: 'call-read-2' })
     const second = h.requestApproval({ name: 'read', callId: 'call-read-2', arguments: {} })
     assert.equal(await second, 'allowed-once')
-    assert.equal((await pendingOf(h)).length, 0)
+    const afterSecond = await h.api('/state?sessionId=session-1')
+    assert.equal(afterSecond.body.pending.length, 0)
+    assert.equal(afterSecond.body.sessionWhitelist.length, 1)
+    assert.equal(afterSecond.body.sessionWhitelist[0].useCount, 1, 'the session entry reports how many times it auto-approved')
 
     // Remove the session allow from the info-panel endpoint.
     const removed = await h.api('/session/remove', {

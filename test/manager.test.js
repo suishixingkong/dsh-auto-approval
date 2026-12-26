@@ -103,6 +103,68 @@ test('session allow appears in list, auto-allows next time, and can be removed',
   assert.equal(await p, 'rejected')
 })
 
+test('session allowlist usage counter increments only on automatic approvals and persists', async () => {
+  let saved = {}
+  const sessionDeps = {
+    loadSessionStore: () => JSON.parse(JSON.stringify(saved)),
+    saveSessionStore: (store) => { saved = JSON.parse(JSON.stringify(store)) },
+  }
+  const h = createHarness({}, sessionDeps)
+  const outside = opFor('read', { file_path: OUTSIDE })
+  const p = h.manager.handleApprovalRequest(reqFor(h, outside, 'c1'))
+  const pending = await pendingAfter(h.manager)
+  await h.manager.resolvePending('session-1', pending[0].id, 'allow-session')
+  assert.equal(await p, 'allowed-once')
+  assert.equal(h.manager.listSession('session-1')[0].useCount, 0, 'manual allowance does not count as automatic')
+
+  assert.equal(await h.manager.handleApprovalRequest(reqFor(h, outside, 'c2')), 'allowed-once')
+  assert.equal(h.manager.listSession('session-1')[0].useCount, 1)
+  assert.equal(await h.manager.handleApprovalRequest(reqFor(h, outside, 'c3')), 'allowed-once')
+  assert.equal(h.manager.listSession('session-1')[0].useCount, 2)
+  await tick()
+  assert.equal(saved['session-1'][0].useCount, 2, 'usage count is persisted with the session allowlist')
+
+  // A fresh host manager restores the counter and continues incrementing it.
+  const h2 = createHarness({}, sessionDeps)
+  assert.equal(h2.manager.listSession('session-1')[0].useCount, 2)
+  assert.equal(await h2.manager.handleApprovalRequest(reqFor(h2, outside, 'c4')), 'allowed-once')
+  assert.equal(h2.manager.listSession('session-1')[0].useCount, 3)
+  await tick()
+  assert.equal(saved['session-1'][0].useCount, 3)
+})
+
+test('scope and full-script session grants increment their own usage counters', async () => {
+  const h = createHarness()
+  const outsideRoot = WIN ? 'C:\\data\\sub' : '/data/sub'
+  const first = opFor('read', { file_path: path.join(outsideRoot, 'deep', 'a.txt') })
+  let p = h.manager.handleApprovalRequest(reqFor(h, first, 'c1'))
+  let pending = await pendingAfter(h.manager)
+  await h.manager.resolvePending('session-1', pending[0].id, 'allow-session', { expandScope: true })
+  assert.equal(await p, 'allowed-once')
+  assert.equal(h.manager.listSession('session-1')[0].useCount, 0)
+  const sibling = opFor('read', { file_path: path.join(outsideRoot, 'deep', 'other.txt') })
+  assert.equal(await h.manager.handleApprovalRequest(reqFor(h, sibling, 'c2')), 'allowed-once')
+  assert.equal(h.manager.listSession('session-1')[0].useCount, 1)
+  assert.equal(await h.manager.handleApprovalRequest(reqFor(h, sibling, 'c3')), 'allowed-once')
+  assert.equal(h.manager.listSession('session-1')[0].useCount, 2)
+  // An unrelated operation does not increment the scope entry.
+  assert.equal(await h.manager.handleApprovalRequest(reqFor(h, opFor('read', { file_path: path.join(WS, 'x.txt') }), 'c4')), 'allowed-once')
+  assert.equal(h.manager.listSession('session-1')[0].useCount, 2)
+
+  const h2 = createHarness()
+  const script = opFor('pwsh', { command: 'Get-Content C:\\data\\notes.txt; Set-Content C:\\data\\out.txt hi' })
+  p = h2.manager.handleApprovalRequest(reqFor(h2, script, 's1'))
+  pending = await pendingAfter(h2.manager)
+  await h2.manager.resolvePending('session-1', pending[0].id, 'allow-session', { scriptMode: 'full' })
+  assert.equal(await p, 'allowed-once')
+  assert.equal(h2.manager.listSession('session-1')[0].useCount, 0)
+  assert.equal(await h2.manager.handleApprovalRequest(reqFor(h2, script, 's2')), 'allowed-once')
+  assert.equal(h2.manager.listSession('session-1')[0].useCount, 1)
+  assert.equal(await h2.manager.handleApprovalRequest(reqFor(h2, script, 's3')), 'allowed-once')
+  assert.equal(h2.manager.listSession('session-1')[0].useCount, 2)
+  assert.equal((await pendingAfter(h2.manager)).length, 0)
+})
+
 test('session allowlist is saved by the session store and restored after manager recreation', async () => {
   let saved = {}
   const sessionDeps = {
@@ -347,6 +409,9 @@ test('script session ordinary vs full modes are stored in session whitelist and 
   // Child command is now session-allowed; outer normal script grant skips outer prompt.
   assert.equal(await h.manager.handleApprovalRequest(reqFor(h, normal, 's2')), 'allowed-once')
   assert.equal((await pendingAfter(h.manager)).length, 0)
+  list = h.manager.listSession('session-1')
+  assert.equal(list.find(entry => entry.program === 'pwsh' && entry.scriptMode === 'normal').useCount, 1)
+  assert.equal(list.find(entry => entry.program === 'get-content').useCount, 1)
 
   const full = opFor('pwsh', { command: 'Get-Content C:\\data\\notes.txt; Set-Content C:\\data\\out.txt hi' })
   const h2 = createHarness()

@@ -66,13 +66,19 @@ export class ApprovalManager {
       if (restored && typeof restored === 'object' && !Array.isArray(restored)) {
         for (const [sessionId, entries] of Object.entries(restored)) {
           if (!Array.isArray(entries)) continue
-          const clean = entries.filter(entry => entry && typeof entry === 'object' && typeof entry.id === 'string' && typeof entry.program === 'string')
+          const clean = entries
+            .filter(entry => entry && typeof entry === 'object' && typeof entry.id === 'string' && typeof entry.program === 'string')
+            .map(entry => ({
+              ...entry,
+              useCount: Number.isFinite(entry.useCount) && entry.useCount >= 0 ? Math.floor(entry.useCount) : 0,
+            }))
           if (clean.length > 0) this.sessionRules.set(String(sessionId), clean)
         }
       }
     } catch {}
     this.writeChain = Promise.resolve()
     this.reconcileScheduled = false
+    this.usageSaveScheduled = false
     this.disposed = false
   }
 
@@ -84,6 +90,47 @@ export class ApprovalManager {
     // Let persistence errors reach the caller: a UI "removed" or "allowed for
     // session" result must never be shown when the new state was not saved.
     this.deps.saveSessionStore(plain)
+  }
+
+  /**
+   * Increment the display counter of a session allowlist entry after it
+   * actually auto-approved an operation. Usage-count writes are coalesced
+   * into one microtask and never fail an approval (the grant already ran);
+   * add/remove writes remain synchronous and fail loudly via persistSessionStore.
+   */
+  incrementSessionUsage(sessionId, entryOrRule) {
+    if (entryOrRule === undefined || entryOrRule === null) return
+    const list = this.sessionRules.get(String(sessionId))
+    if (!Array.isArray(list)) return
+    let entry = list.find(item => item === entryOrRule)
+    if (!entry && typeof entryOrRule.id === 'string') entry = list.find(item => item.id === entryOrRule.id)
+    if (!entry) {
+      const key = ruleKey(entryOrRule)
+      if (key !== '') entry = list.find(item => ruleKey(item) === key)
+    }
+    if (!entry) return
+    entry.useCount = (Number.isFinite(entry.useCount) && entry.useCount >= 0 ? Math.floor(entry.useCount) : 0) + 1
+    if (this.usageSaveScheduled) return
+    this.usageSaveScheduled = true
+    queueMicrotask(() => {
+      this.usageSaveScheduled = false
+      if (this.disposed) return
+      try {
+        this.persistSessionStore()
+      } catch (err) {
+        this.deps.log?.('warn', 'failed to persist session allowlist usage counts', err)
+      }
+    })
+  }
+
+  /** Count a session whitelist exact/scope grant returned by the engine. */
+  noteGrantUsage(sessionId, grant) {
+    if (grant && grant.scope === 'session') this.incrementSessionUsage(sessionId, grant.entry ?? grant.rule)
+  }
+
+  /** Count an atomic decision only when it was allowed by the session allowlist. */
+  noteDecisionUsage(sessionId, decision) {
+    if (decision && decision.source === 'session-whitelist') this.incrementSessionUsage(sessionId, decision.rule)
   }
 
   /** Read and normalize the current volatile config. */
@@ -320,6 +367,7 @@ export class ApprovalManager {
         }
         const full = fullScriptGrant(op, state)
         if (full) {
+          this.noteGrantUsage(entry.sessionId, full)
           entry.finish({ decision: 'allow', source: 'config-refresh', scriptMode: 'full', reason: '规则更新后脚本获得全量允许（仍检查黑名单）' })
           return true
         }
@@ -330,6 +378,7 @@ export class ApprovalManager {
         }
         const normal = normalScriptGrant(op, state)
         if (normal) {
+          this.noteGrantUsage(entry.sessionId, normal)
           // Let decideScript continue with its per-command gating using the
           // refreshed state; the outer script no longer needs a manual card.
           entry.finish({ decision: 'allow', source: 'config-refresh', scriptMode: 'normal', reason: '规则更新后脚本获得普通允许，继续审批子命令' })
@@ -352,6 +401,7 @@ export class ApprovalManager {
       }
       const deterministic = evaluateAtomic(op, state)
       if (deterministic.decision === 'allow') {
+        this.noteDecisionUsage(entry.sessionId, deterministic)
         entry.finish({ ...deterministic, reason: `${deterministic.reason || '规则符合'}（规则更新后自动允许）` })
         return true
       }
@@ -465,7 +515,10 @@ export class ApprovalManager {
   async decideAtomic(op, state, callCtx) {
     this.refreshState(state, callCtx)
     const deterministic = evaluateAtomic(op, state)
-    if (deterministic.decision !== 'manual') return deterministic
+    if (deterministic.decision !== 'manual') {
+      this.noteDecisionUsage(callCtx.sid, deterministic)
+      return deterministic
+    }
     return this.reviewOrManual(op, state, callCtx)
   }
 
@@ -504,10 +557,14 @@ export class ApprovalManager {
     if (blocked) return { decision: 'deny', source: 'blacklist', reason: `命中黑名单：${blocked.rule.program}` }
     if (state.fullAccess) return { decision: 'allow', source: 'full-access', reason: 'Harness 完全权限（黑名单除外）' }
     const full = fullScriptGrant(op, state)
-    if (full) return { decision: 'allow', source: full.scope === 'permanent' ? 'permanent-whitelist' : full.scope === 'session' ? 'session-whitelist' : 'once-grant', scriptMode: 'full', reason: '脚本全量允许（仍检查黑名单）' }
+    if (full) {
+      this.noteGrantUsage(callCtx.sid, full)
+      return { decision: 'allow', source: full.scope === 'permanent' ? 'permanent-whitelist' : full.scope === 'session' ? 'session-whitelist' : 'once-grant', scriptMode: 'full', reason: '脚本全量允许（仍检查黑名单）' }
+    }
     const auto = allScriptCommandsAutoAllowed(op, state)
     if (auto.allowed) return { decision: 'allow', source: `auto-${state.level}`, reason: auto.reason }
     let outerGrant = normalScriptGrant(op, state)
+    if (outerGrant) this.noteGrantUsage(callCtx.sid, outerGrant)
     if (!outerGrant) {
       const cfg = this.currentConfig()
       if (cfg.llmEnabled) {
@@ -612,6 +669,7 @@ export class ApprovalManager {
       ...(entry.scope ? { scope: entry.scope } : {}),
       description: entry.label || describeRule(entry),
       key: ruleKey(entry),
+      useCount: Number.isFinite(entry.useCount) && entry.useCount >= 0 ? Math.floor(entry.useCount) : 0,
     }))
   }
 
@@ -644,6 +702,7 @@ export class ApprovalManager {
       createdAt: this.deps.now(),
       ...entry,
       label: entry.label || describeRule(entry),
+      useCount: 0,
     }
     const nextList = [...list, created]
     this.sessionRules.set(sid, nextList)
