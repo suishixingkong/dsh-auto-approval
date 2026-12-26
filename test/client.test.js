@@ -56,7 +56,7 @@ test('client bundle registers dictionaries, styles and all four slots', async ()
   const zh = dicts.find(d => d.locale === 'zh').dict
   const en = dicts.find(d => d.locale === 'en').dict
   assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort())
-  for (const key of ['approval.allowOnce', 'approval.allowSession', 'approval.allowPermanent', 'approval.reject', 'approval.script.normal', 'approval.script.full', 'session.title', 'config.whitelist.title', 'config.blacklist.title']) {
+  for (const key of ['approval.allowOnce', 'approval.allowSession', 'approval.allowPermanent', 'approval.reject', 'approval.script.normal', 'approval.script.full', 'session.title', 'session.expand', 'session.collapse', 'config.whitelist.title', 'config.blacklist.title']) {
     assert.equal(typeof zh[key], 'string')
     assert.equal(typeof en[key], 'string')
   }
@@ -64,6 +64,8 @@ test('client bundle registers dictionaries, styles and all four slots', async ()
   assert.equal(styleNodes[0].tag, 'style')
   assert.match(styleNodes[0].textContent, /--dsw-alias-label-primary/)
   assert.match(styleNodes[0].textContent, /\.aa-approval-dock/)
+  assert.match(styleNodes[0].textContent, /\.aa-entry-toggle/)
+  assert.match(styleNodes[0].textContent, /\.aa-item-desc-expanded/)
   const slots = registered.map(r => r.options)
   assert.deepEqual(slots.map(s => s.name).sort(), [
     'conversation.input.dock', 'conversation.session.panel.section', 'plugins.bundle.config', 'settings.section',
@@ -76,4 +78,21 @@ test('client bundle registers dictionaries, styles and all four slots', async ()
     assert.equal(typeof entry.component, 'function')
     assert.equal(entry.options.locale, 'dsh-auto-approval')
   }
+
+  // Long session allowlist entries collapse to a compact preview by default.
+  assert.equal(typeof moduleExports.getSessionEntryView, 'function')
+  const shortText = 'write ［C:\\work\\a.txt］'
+  assert.deepEqual(moduleExports.getSessionEntryView(shortText, false), { long: false, text: shortText, truncated: false })
+  const longCommand = 'pwsh ［-Command；Get-ChildItem -Recurse | ForEach-Object { if ($_.Length -gt 1024) { Remove-Item -Recurse -Force $_.FullName } }］'
+  assert.ok(longCommand.length > 64)
+  const collapsed = moduleExports.getSessionEntryView(longCommand, false)
+  assert.equal(collapsed.long, true)
+  assert.equal(collapsed.truncated, true)
+  assert.equal(collapsed.text.endsWith('…'), true)
+  assert.ok(collapsed.text.length <= 65)
+  assert.notEqual(collapsed.text, longCommand)
+  const expanded = moduleExports.getSessionEntryView(longCommand, true)
+  assert.deepEqual(expanded, { long: true, text: longCommand, truncated: false })
+  assert.equal(moduleExports.getSessionEntryView('a\n'.repeat(40), false).long, true)
+  assert.equal(moduleExports.getSessionEntryView('a\nb', false).long, false)
 })

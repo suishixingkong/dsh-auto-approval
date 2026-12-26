@@ -13,6 +13,7 @@ window.__ModuleLoader__.load({
 
     const NS = 'dsh-auto-approval'
     const ROUTE = '/dsh-auto-approval'
+    const SESSION_ENTRY_PREVIEW_LIMIT = 64
 
     const zh = {
       'panel.title': '自动审批',
@@ -66,6 +67,8 @@ window.__ModuleLoader__.load({
       'session.remove': '删除',
       'session.removing': '删除中…',
       'session.removeError': '删除失败',
+      'session.expand': '展开',
+      'session.collapse': '收起',
       'session.scope': '范围授权',
       'session.scriptFull': '脚本全量',
       'session.scriptNormal': '脚本普通',
@@ -184,6 +187,8 @@ window.__ModuleLoader__.load({
       'session.remove': 'Remove',
       'session.removing': 'Removing…',
       'session.removeError': 'Remove failed',
+      'session.expand': 'Show more',
+      'session.collapse': 'Show less',
       'session.scope': 'Scope grant',
       'session.scriptFull': 'Script full',
       'session.scriptNormal': 'Script normal',
@@ -304,6 +309,8 @@ window.__ModuleLoader__.load({
 .aa-btn-danger{color:var(--dsw-alias-state-error-primary,#d54941)}
 .aa-btn-small{padding:4px 8px;font-size:12px;border-radius:7px}
 .aa-btn-link{border-color:transparent;background:transparent;padding:3px 6px;color:var(--dsw-alias-state-error-primary,#d54941)}
+.aa-entry-toggle{align-self:flex-start;margin-left:-4px;padding:2px 4px;border-color:transparent;background:transparent;color:var(--dsw-alias-brand-primary,#4d6bfe);font-size:12px;line-height:18px;border-radius:6px}
+.aa-entry-toggle:hover:not(:disabled){background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.12));text-decoration:underline}
 .aa-note{color:var(--dsw-alias-label-secondary,#5c6270);font-size:12px;line-height:18px;margin:0;overflow-wrap:anywhere}
 .aa-error{color:var(--dsw-alias-state-error-primary,#d54941);font-size:12px;line-height:18px;margin:0;overflow-wrap:anywhere}
 .aa-poll-error{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.28));border-radius:10px;padding:7px 10px;background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-bg-base,#fff));color:var(--dsw-alias-state-warn-primary,#a15c00);font-size:12px;line-height:18px;overflow-wrap:anywhere}
@@ -316,6 +323,7 @@ window.__ModuleLoader__.load({
 .aa-item{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.22));border-radius:9px;padding:7px 9px;background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-bg-base,transparent));min-width:0}
 .aa-item-main{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1}
 .aa-item-desc{font-size:12px;line-height:18px;overflow-wrap:anywhere;word-break:break-word}
+.aa-item-desc-expanded{white-space:pre-wrap;word-break:break-word}
 .aa-item-tags{display:flex;flex-wrap:wrap;gap:4px}
 .aa-config{display:flex;flex-direction:column;gap:16px;width:100%;max-width:920px;padding:2px 0 24px}
 .aa-config-head{display:flex;flex-direction:column;gap:4px}
@@ -672,13 +680,36 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function sessionEntryView(description, expanded, limit = SESSION_ENTRY_PREVIEW_LIMIT) {
+      const full = String(description ?? '')
+      const flat = full.replace(/\s+/g, ' ').trim()
+      const isLong = flat.length > limit
+      if (!isLong) return { long: false, text: full, truncated: false }
+      if (expanded) return { long: true, text: full, truncated: false }
+      return { long: true, text: flat.slice(0, limit).trimEnd() + '…', truncated: true }
+    }
+
     function SessionAllowlistSection(props) {
       const sessionId = props.sessionId || (props.session && props.session.id)
       const t = typeof props.t === 'function' ? props.t : fallbackT
       const { state, setState, error } = useApprovalState(sessionId, 1200)
       const [removing, setRemoving] = useState(null)
       const [actionError, setActionError] = useState(null)
+      const [expandedIds, setExpandedIds] = useState(() => new Set())
       const entries = state && Array.isArray(state.sessionWhitelist) ? state.sessionWhitelist : []
+
+      useEffect(() => {
+        setExpandedIds(prev => (prev.size === 0 ? prev : new Set()))
+      }, [sessionId])
+
+      const toggleExpanded = (id) => {
+        setExpandedIds(prev => {
+          const next = new Set(prev)
+          if (next.has(id)) next.delete(id)
+          else next.add(id)
+          return next
+        })
+      }
 
       const remove = async (entry) => {
         if (removing !== null) return
@@ -699,14 +730,28 @@ window.__ModuleLoader__.load({
         if (entry.scope) tags.push(h('span', { key: 'scope', className: 'aa-badge aa-badge-primary' }, t('session.scope')))
         if (entry.scriptMode === 'full') tags.push(h('span', { key: 'sf', className: 'aa-badge aa-badge-warn' }, t('session.scriptFull')))
         else if (entry.scriptMode === 'normal') tags.push(h('span', { key: 'sn', className: 'aa-badge' }, t('session.scriptNormal')))
+        const fullDescription = entry.description || entry.label || entry.program || ''
+        const expanded = expandedIds.has(entry.id)
+        const view = sessionEntryView(fullDescription, expanded)
+        const descId = 'aa-session-entry-desc-' + String(entry.id).replace(/[^A-Za-z0-9_-]/g, '-')
+        const collapsedLabel = sessionEntryView(fullDescription, false).text
         return h('div', { key: entry.id, className: 'aa-item', 'data-session-allow': entry.id },
           h('div', { className: 'aa-item-main' },
-            h('div', { className: 'aa-item-desc' }, entry.description || entry.label || entry.program),
+            h('div', {
+              id: descId, className: 'aa-item-desc' + (view.long && expanded ? ' aa-item-desc-expanded' : ''),
+              'data-entry-text': view.truncated ? 'collapsed' : 'full',
+            }, view.text),
+            view.long ? h('button', {
+              type: 'button', className: 'aa-btn aa-btn-small aa-entry-toggle',
+              'aria-expanded': expanded, 'aria-controls': descId,
+              'aria-label': (expanded ? t('session.collapse') : t('session.expand')) + ' ' + (entry.program || ''),
+              onClick: () => toggleExpanded(entry.id),
+            }, expanded ? t('session.collapse') : t('session.expand')) : null,
             tags.length > 0 ? h('div', { className: 'aa-item-tags' }, ...tags) : null,
           ),
           h('button', {
             type: 'button', className: 'aa-btn aa-btn-small aa-btn-link', disabled: removing !== null,
-            'aria-label': t('session.remove') + ' ' + (entry.description || entry.program || ''),
+            'aria-label': t('session.remove') + ' ' + collapsedLabel,
             onClick: () => remove(entry),
           }, removing === entry.id ? t('session.removing') : t('session.remove')),
         )
@@ -1116,6 +1161,7 @@ window.__ModuleLoader__.load({
 
     exports.apply = apply
     exports.inject = ['slots', 'locale']
+    exports.getSessionEntryView = sessionEntryView
     return module.exports
   },
 })
