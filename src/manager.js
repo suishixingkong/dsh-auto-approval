@@ -72,6 +72,7 @@ export class ApprovalManager {
       }
     } catch {}
     this.writeChain = Promise.resolve()
+    this.reconcileScheduled = false
     this.disposed = false
   }
 
@@ -132,7 +133,13 @@ export class ApprovalManager {
 
   /** Serialize config writes through the config editor. */
   persist(patch) {
-    const run = async () => { await this.deps.persistPatch(patch) }
+    const run = async () => {
+      await this.deps.persistPatch(patch)
+      // Config edits take effect for new requests immediately via the volatile
+      // references; also re-evaluate already-pending manual requests so a newly
+      // added allow/deny rule or a level change applies to them right away.
+      this.schedulePendingReconcile()
+    }
     const next = this.writeChain.then(run, run)
     this.writeChain = next.then(() => undefined, () => undefined)
     return next
@@ -267,6 +274,142 @@ export class ApprovalManager {
   }
 
   /**
+   * Replace the decision-relevant snapshot with the latest live configuration.
+   * Called before every atomic decision and again when a pending card is
+   * re-evaluated after a config edit, so in-flight scripts and pending cards
+   * never keep using stale levels, allowlists or blacklists.
+   */
+  refreshState(state, callCtx) {
+    if (!state) return state
+    const cfg = this.currentConfig()
+    state.level = cfg.level
+    state.whitelist = cfg.whitelist
+    state.blacklist = cfg.blacklist
+    if (callCtx?.sid !== undefined) state.sessionWhitelist = this.sessionRulesFor(callCtx.sid)
+    if (callCtx?.agent) {
+      try { state.fullAccess = this.deps.isFullAccess(callCtx.agent) === true } catch {}
+    }
+    return state
+  }
+
+  /**
+   * Re-check one already-pending manual request against the latest rules.
+   * Settles it only when current config now gives a deterministic answer or
+   * (when enabled) an LLM verdict of allow/reject. Uncertain LLM verdicts leave
+   * the card pending. Returns true when the pending request was settled.
+   */
+  async settlePendingEntry(entry, { allowLlm = true } = {}) {
+    if (!entry || entry.reconciling || this.pending.get(entry.id) !== entry) return false
+    entry.reconciling = true
+    try {
+      const state = this.refreshState(entry.state, entry.callCtx)
+      const op = entry.op
+      if (entry.callCtx.req?.signal?.aborted) {
+        entry.finish({ decision: 'cancelled', source: 'aborted', reason: '请求已取消' })
+        return true
+      }
+      if (entry.script) {
+        const blocked = blacklistDeep(op, state.blacklist)
+        if (blocked) {
+          entry.finish({ decision: 'deny', source: 'blacklist', reason: `规则更新后命中黑名单：${blocked.rule.program}` })
+          return true
+        }
+        if (state.fullAccess) {
+          entry.finish({ decision: 'allow', source: 'full-access', reason: '规则更新后处于 Harness 完全权限（黑名单除外）' })
+          return true
+        }
+        const full = fullScriptGrant(op, state)
+        if (full) {
+          entry.finish({ decision: 'allow', source: 'config-refresh', scriptMode: 'full', reason: '规则更新后脚本获得全量允许（仍检查黑名单）' })
+          return true
+        }
+        const auto = allScriptCommandsAutoAllowed(op, state)
+        if (auto.allowed) {
+          entry.finish({ decision: 'allow', source: 'config-refresh', reason: auto.reason })
+          return true
+        }
+        const normal = normalScriptGrant(op, state)
+        if (normal) {
+          // Let decideScript continue with its per-command gating using the
+          // refreshed state; the outer script no longer needs a manual card.
+          entry.finish({ decision: 'allow', source: 'config-refresh', scriptMode: 'normal', reason: '规则更新后脚本获得普通允许，继续审批子命令' })
+          return true
+        }
+        if (allowLlm && this.currentConfig().llmEnabled) {
+          const verdict = await this.runJudge(op, state, entry.callCtx)
+          if (this.pending.get(entry.id) !== entry) return true
+          if (!this.currentConfig().llmEnabled) return false
+          if (verdict.decision === 'allow') {
+            entry.finish({ decision: 'allow', source: 'llm', scriptMode: 'normal', reason: verdict.reason || '规则更新后模型审批允许脚本' })
+            return true
+          }
+          if (verdict.decision === 'reject') {
+            entry.finish({ decision: 'deny', source: 'llm', reason: verdict.reason || '规则更新后模型审批拒绝脚本' })
+            return true
+          }
+        }
+        return false
+      }
+      const deterministic = evaluateAtomic(op, state)
+      if (deterministic.decision === 'allow') {
+        entry.finish({ ...deterministic, reason: `${deterministic.reason || '规则符合'}（规则更新后自动允许）` })
+        return true
+      }
+      if (deterministic.decision === 'deny') {
+        entry.finish({ ...deterministic, reason: `${deterministic.reason || '命中规则'}（规则更新后自动拒绝）` })
+        return true
+      }
+      if (allowLlm && this.currentConfig().llmEnabled) {
+        const verdict = await this.runJudge(op, state, entry.callCtx)
+        if (this.pending.get(entry.id) !== entry) return true
+        if (!this.currentConfig().llmEnabled) return false
+        if (verdict.decision === 'allow') {
+          entry.finish({ decision: 'allow', source: 'llm', reason: verdict.reason || '规则更新后模型审批允许' })
+          return true
+        }
+        if (verdict.decision === 'reject') {
+          entry.finish({ decision: 'deny', source: 'llm', reason: verdict.reason || '规则更新后模型审批拒绝' })
+          return true
+        }
+      }
+      return false
+    } finally {
+      entry.reconciling = false
+    }
+  }
+
+  /**
+   * Re-evaluate every pending manual request against the latest configuration.
+   * Called after config edits and available to tests/host listeners.
+   */
+  async reconcilePending(options = {}) {
+    if (this.disposed) return 0
+    let settled = 0
+    for (const entry of [...this.pending.values()]) {
+      if (this.pending.get(entry.id) !== entry) continue
+      try {
+        if (await this.settlePendingEntry(entry, options)) settled += 1
+      } catch (err) {
+        this.deps.log?.('warn', 'failed to reconcile pending approval after config change', err)
+      }
+    }
+    return settled
+  }
+
+  /** Coalesce config-change reconciliations into one microtask. */
+  schedulePendingReconcile() {
+    if (this.disposed || this.reconcileScheduled) return
+    this.reconcileScheduled = true
+    queueMicrotask(() => {
+      this.reconcileScheduled = false
+      if (this.disposed) return
+      void this.reconcilePending().catch(err => {
+        this.deps.log?.('warn', 'pending approval reconciliation failed', err)
+      })
+    })
+  }
+
+  /**
    * Handle one approval/request on behalf of the answerer waterfall.
    * Returns an ApprovalOutcome, or `undefined` to delegate to the next answerer.
    */
@@ -313,6 +456,7 @@ export class ApprovalManager {
   }
 
   async decideAtomic(op, state, callCtx) {
+    this.refreshState(state, callCtx)
     const deterministic = evaluateAtomic(op, state)
     if (deterministic.decision !== 'manual') return deterministic
     return this.reviewOrManual(op, state, callCtx)
@@ -348,6 +492,7 @@ export class ApprovalManager {
   }
 
   async decideScript(op, state, callCtx) {
+    this.refreshState(state, callCtx)
     const blocked = blacklistDeep(op, state.blacklist)
     if (blocked) return { decision: 'deny', source: 'blacklist', reason: `命中黑名单：${blocked.rule.program}` }
     if (state.fullAccess) return { decision: 'allow', source: 'full-access', reason: 'Harness 完全权限（黑名单除外）' }

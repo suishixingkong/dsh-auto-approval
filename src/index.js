@@ -283,6 +283,10 @@ export function apply(ctx, config) {
   })
 
   ctx.effect(() => () => manager.dispose(), 'dsh-auto-approval: manager')
+  // Loader commits volatile config edits into the running references. Re-check
+  // any manual approval cards that are already visible so newly saved rules
+  // take effect immediately instead of waiting for the card to be answered.
+  ctx.on('loader/volatile-update', () => { manager.schedulePendingReconcile() })
   // Custom settings UI replaces an auto-generated form for the volatile fields.
   ctx.inject(['settings'], (child) => {
     if (typeof child.settings?.configure !== 'function') return

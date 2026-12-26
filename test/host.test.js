@@ -123,12 +123,35 @@ async function setup(options = {}) {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   const port = server.address().port
   const base = `http://127.0.0.1:${port}/dsh-auto-approval`
-  const api = async (suffix, init) => {
-    const response = await fetch(base + suffix, init)
-    let body
-    try { body = await response.json() } catch { body = null }
-    return { status: response.status, body }
-  }
+  // Use node:http rather than global fetch: ephemeral test ports can land on
+  // ports that the WHATWG fetch bad-port list blocks even though hosting works.
+  const call = (suffix, init = {}) => new Promise((resolve, reject) => {
+    const method = init.method || 'GET'
+    const headers = { ...(init.headers || {}) }
+    let payload
+    if (init.body !== undefined && init.body !== null) {
+      payload = typeof init.body === 'string' ? init.body : JSON.stringify(init.body)
+      if (!Object.keys(headers).some(name => name.toLowerCase() === 'content-type')) headers['content-type'] = 'application/json'
+      headers['content-length'] = Buffer.byteLength(payload)
+    }
+    const url = new URL(base + suffix)
+    const req = http.request({
+      hostname: url.hostname, port: url.port, path: url.pathname + url.search, method, headers,
+    }, (res) => {
+      let text = ''
+      res.setEncoding('utf8')
+      res.on('data', chunk => { text += chunk })
+      res.on('end', () => {
+        let body = null
+        try { body = JSON.parse(text) } catch {}
+        resolve({ status: res.statusCode, body, text })
+      })
+    })
+    req.on('error', reject)
+    if (payload !== undefined) req.write(payload)
+    req.end()
+  })
+  const api = (suffix, init) => call(suffix, init)
   const preExecute = async (call) => {
     const next = async () => state.nextResult
     return handlers.get('tools/pre-execute')[0]({
@@ -150,7 +173,7 @@ async function setup(options = {}) {
     else process.env.DSH_PROFILE = previousProfile
     try { rmSync(tempHome, { recursive: true, force: true }) } catch {}
   }
-  return { store, state, handlers, routes, agent, services, approval, api, preExecute, requestApproval, close, base }
+  return { store, state, handlers, routes, agent, services, approval, api, call, preExecute, requestApproval, close, base }
 }
 
 async function pendingOf(h, sessionId = 'session-1') {
@@ -173,9 +196,9 @@ test('host wiring: low-level workspace auto, outside manual via HTTP, session al
     assert.equal(initial.body.config.canPersist, true)
     assert.equal(initial.body.config.llmAvailable, true)
     // Guard: cross-origin POST is rejected before it reaches the handler.
-    const bad = await fetch(h.base + '/rules', {
+    const bad = await h.call('/rules', {
       method: 'POST', headers: { 'content-type': 'application/json', origin: 'http://evil.example' },
-      body: JSON.stringify({ list: 'whitelist', action: 'add', rule: { program: 'read', params: 'x' } }),
+      body: { list: 'whitelist', action: 'add', rule: { program: 'read', params: 'x' } },
     })
     assert.equal(bad.status, 403)
 
@@ -373,6 +396,39 @@ test('host wiring: permanent allow and scope expansion persist through the confi
     assert.equal(await script2, 'allowed-once')
     assert.equal(h.store.whitelist.some(rule => rule.scriptMode === 'full'), true)
     // No child pending cards for full allow.
+    assert.equal((await pendingOf(h)).length, 0)
+  } finally { await h.close() }
+})
+
+test('host wiring: loader/volatile-update immediately re-evaluates already-pending approvals', async () => {
+  const h = await setup()
+  try {
+    await h.preExecute({ name: 'read', arguments: { file_path: OUTSIDE }, callId: 'vol-1' })
+    const allowedP = h.requestApproval({ name: 'read', callId: 'vol-1', reason: 'outside file' })
+    let pending = await pendingOf(h)
+    assert.equal(pending.length, 1)
+
+    // Simulate Loader committing an external volatile config edit into the running refs.
+    h.store.whitelist = [{ program: 'read', params: paramsFromArgs([OUTSIDE]) }]
+    const listeners = h.handlers.get('loader/volatile-update') || []
+    assert.ok(listeners.length >= 1, 'host must subscribe to loader/volatile-update')
+    for (const listener of listeners) listener(['whitelist'])
+    await tick()
+    await tick()
+    assert.equal(await allowedP, 'allowed-once')
+    assert.equal((await pendingOf(h)).length, 0)
+
+    // A blacklist rule committed while another request is pending rejects it immediately.
+    h.store.whitelist = []
+    await h.preExecute({ name: 'read', arguments: { file_path: OUTSIDE }, callId: 'vol-2' })
+    const rejectedP = h.requestApproval({ name: 'read', callId: 'vol-2', reason: 'outside file' })
+    pending = await pendingOf(h)
+    assert.equal(pending.length, 1)
+    h.store.blacklist = [{ program: 'read', params: paramsFromArgs([OUTSIDE]) }]
+    for (const listener of h.handlers.get('loader/volatile-update') || []) listener(['blacklist'])
+    await tick()
+    await tick()
+    assert.equal(await rejectedP, 'rejected')
     assert.equal((await pendingOf(h)).length, 0)
   } finally { await h.close() }
 })

@@ -387,6 +387,88 @@ test('settings validation and persistence', async () => {
   await assert.rejects(() => h.manager.updateSettings({ llmTimeoutMs: 10 }), /超时/)
 })
 
+test('pending manual approvals re-evaluate immediately after whitelist, blacklist or level changes', async () => {
+  // Adding a matching whitelist rule settles an already-visible manual card as allowed.
+  let h = createHarness()
+  let outside = opFor('read', { file_path: OUTSIDE })
+  let p = h.manager.handleApprovalRequest(reqFor(h, outside, 'r1'))
+  let pending = await pendingAfter(h.manager)
+  assert.equal(pending.length, 1)
+  await h.manager.addRule('whitelist', { program: 'read', params: paramsFromArgs([OUTSIDE]) })
+  await tick()
+  assert.equal(await p, 'allowed-once')
+  assert.equal((await pendingAfter(h.manager)).length, 0)
+
+  // Adding a matching blacklist rule settles the pending card as rejected.
+  h = createHarness()
+  outside = opFor('read', { file_path: OUTSIDE })
+  p = h.manager.handleApprovalRequest(reqFor(h, outside, 'r1'))
+  pending = await pendingAfter(h.manager)
+  assert.equal(pending.length, 1)
+  await h.manager.addRule('blacklist', { program: 'read', params: paramsFromArgs([OUTSIDE]) })
+  await tick()
+  assert.equal(await p, 'rejected')
+  assert.equal((await pendingAfter(h.manager)).length, 0)
+
+  // Switching to high level immediately auto-allows a pending network operation.
+  h = createHarness()
+  const fetchOp = opFor('web_fetch', { url: 'https://example.com/docs' })
+  p = h.manager.handleApprovalRequest(reqFor(h, fetchOp, 'r1'))
+  pending = await pendingAfter(h.manager)
+  assert.equal(pending.length, 1)
+  await h.manager.updateSettings({ level: 'high' })
+  await tick()
+  assert.equal(await p, 'allowed-once')
+  assert.equal((await pendingAfter(h.manager)).length, 0)
+})
+
+test('enabling LLM approval immediately re-evaluates pending manual requests', async () => {
+  const h = createHarness({ level: 'low', llmEnabled: false }, {
+    judge: async () => ({ decision: 'allow', reason: 'mock safe' }),
+  })
+  const outside = opFor('read', { file_path: OUTSIDE })
+  const p = h.manager.handleApprovalRequest(reqFor(h, outside, 'r1'))
+  const pending = await pendingAfter(h.manager)
+  assert.equal(pending.length, 1)
+  assert.equal(h.judgeCalls.length, 0)
+  await h.manager.updateSettings({ llmEnabled: true })
+  await tick()
+  assert.equal(h.judgeCalls.length, 1)
+  assert.equal(await p, 'allowed-once')
+  assert.equal((await pendingAfter(h.manager)).length, 0)
+})
+
+test('script ordinary approval uses fresh rules between subcommands', async () => {
+  const h = createHarness()
+  const base = path.dirname(OUTSIDE)
+  const a = path.join(base, 'a.txt')
+  const b = path.join(base, 'b.txt')
+  const script = opFor('pwsh', { command: `Get-Content ${a}; Get-Content ${b}` })
+  const p = h.manager.handleApprovalRequest(reqFor(h, script, 's1'))
+  let pending = await pendingAfter(h.manager)
+  assert.equal(pending.length, 1)
+  assert.equal(pending[0].category, 'script')
+  await h.manager.resolvePending('session-1', pending[0].id, 'allow-once', { scriptMode: 'normal' })
+  pending = await pendingAfter(h.manager)
+  assert.equal(pending.length, 1)
+  assert.equal(pending[0].operation.program, 'get-content')
+  assert.equal(pending[0].operation.args[0], a)
+
+  // Whitelisting the first child while its card is visible auto-allows it and
+  // advances the script to the second child without re-approving the outer script.
+  await h.manager.addRule('whitelist', { program: 'get-content', params: paramsFromArgs([a]) })
+  await tick()
+  pending = await pendingAfter(h.manager)
+  assert.equal(pending.length, 1)
+  assert.equal(pending[0].operation.program, 'get-content')
+  assert.equal(pending[0].operation.args[0], b)
+
+  await h.manager.addRule('whitelist', { program: 'get-content', params: paramsFromArgs([b]) })
+  await tick()
+  assert.equal(await p, 'allowed-once')
+  assert.equal((await pendingAfter(h.manager)).length, 0)
+})
+
 test('abort/dispose cancels pending requests; foreign session cannot resolve', async () => {
   const h = createHarness()
   const outside = opFor('read', { file_path: OUTSIDE })
