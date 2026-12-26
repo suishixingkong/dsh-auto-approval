@@ -1,0 +1,582 @@
+/** Stateful approval manager: pending manual requests, session grants, config writes. */
+import { randomUUID } from 'node:crypto'
+import {
+  LEVELS, dedupeRules, describeRule, normalizeRule, paramsFromArgs, ruleKey, validateRule,
+} from './rules.js'
+import {
+  allScriptCommandsAutoAllowed, blacklistDeep, evaluateAtomic, exactEntryFor, exactGrant,
+  fullScriptGrant, normalScriptGrant, scopeGrant, scopeOptionFor, scopeEntryFor,
+} from './engine.js'
+import {
+  buildRequestOperation, buildToolOperation, publicOperation,
+} from './operations.js'
+
+const ACTION_ALIASES = {
+  'allow-once': 'once', once: 'once', 'allow-session': 'session', session: 'session',
+  'allow-permanent': 'permanent', permanent: 'permanent', reject: 'reject', deny: 'reject',
+}
+
+const SCOPE_LABELS = { 'file-dir': '目录及子目录同类操作', 'network-domain': '所属域名', 'plugin-all': '同插件全部工具' }
+
+function asArray(value) {
+  return Array.isArray(value) ? value : []
+}
+
+function error(message, code = 'invalid') {
+  const err = new Error(message)
+  err.code = code
+  return err
+}
+
+function describeScope(scope) {
+  if (!scope) return ''
+  if (scope.type === 'file-dir') {
+    const kind = { read: '读取', write: '写入/修改', delete: '删除' }[scope.kind] ?? scope.kind
+    return `目录及子目录的${kind}操作：${scope.path}`
+  }
+  if (scope.type === 'network-domain') return `域名及子域名：${scope.domain}`
+  if (scope.type === 'plugin-all') return `同插件全部工具：${scope.pluginId}`
+  return ''
+}
+
+export class ApprovalManager {
+  constructor(deps = {}) {
+    this.deps = {
+      readConfig: () => ({}),
+      persistPatch: async () => { throw error('当前环境不支持保存插件配置', 'persist-unavailable') },
+      workspaceOf: () => process.cwd(),
+      cwdOf: () => process.cwd(),
+      isFullAccess: () => false,
+      canManual: () => true,
+      canPersist: () => true,
+      hasLlm: () => false,
+      judge: async () => ({ decision: 'uncertain', reason: '未配置模型审批' }),
+      findToolCall: () => undefined,
+      loadSessionStore: () => ({}),
+      saveSessionStore: () => {},
+      now: () => Date.now(),
+      id: () => randomUUID(),
+      ...deps,
+    }
+    this.pending = new Map()
+    this.contexts = new Map()
+    this.sessionRules = new Map()
+    try {
+      const restored = this.deps.loadSessionStore()
+      if (restored && typeof restored === 'object' && !Array.isArray(restored)) {
+        for (const [sessionId, entries] of Object.entries(restored)) {
+          if (!Array.isArray(entries)) continue
+          const clean = entries.filter(entry => entry && typeof entry === 'object' && typeof entry.id === 'string' && typeof entry.program === 'string')
+          if (clean.length > 0) this.sessionRules.set(String(sessionId), clean)
+        }
+      }
+    } catch {}
+    this.writeChain = Promise.resolve()
+    this.disposed = false
+  }
+
+  persistSessionStore() {
+    const plain = {}
+    for (const [sessionId, entries] of this.sessionRules) {
+      if (Array.isArray(entries) && entries.length > 0) plain[sessionId] = entries
+    }
+    // Let persistence errors reach the caller: a UI "removed" or "allowed for
+    // session" result must never be shown when the new state was not saved.
+    this.deps.saveSessionStore(plain)
+  }
+
+  /** Read and normalize the current volatile config. */
+  currentConfig() {
+    const raw = this.deps.readConfig() ?? {}
+    const whitelist = dedupeRules(asArray(raw.whitelist))
+    const blacklist = dedupeRules(asArray(raw.blacklist)).map(rule => {
+      const clean = { ...rule }
+      delete clean.scriptMode
+      return clean
+    })
+    const timeout = Number(raw.llmTimeoutMs)
+    return {
+      level: LEVELS.includes(String(raw.level)) ? String(raw.level) : 'low',
+      llmEnabled: raw.llmEnabled === true,
+      llmUseSessionModel: raw.llmUseSessionModel !== false,
+      llmProvider: typeof raw.llmProvider === 'string' ? raw.llmProvider.trim() : '',
+      llmModel: typeof raw.llmModel === 'string' ? raw.llmModel.trim() : '',
+      llmTimeoutMs: Number.isFinite(timeout) && timeout >= 1000 ? Math.min(Math.floor(timeout), 120000) : 20000,
+      whitelist,
+      blacklist,
+    }
+  }
+
+  /** Config + derived fields for the configuration page and manual card. */
+  configForClient() {
+    const cfg = this.currentConfig()
+    return {
+      ...cfg,
+      whitelist: cfg.whitelist.map(rule => ({ ...rule, key: ruleKey(rule), description: describeRule(rule) })),
+      blacklist: cfg.blacklist.map(rule => ({ ...rule, key: ruleKey(rule), description: describeRule(rule) })),
+      canPersist: this.deps.canPersist() === true,
+      llmAvailable: this.deps.hasLlm() === true,
+    }
+  }
+
+  stateFor(sessionId) {
+    return {
+      config: this.configForClient(),
+      ...(sessionId ? {
+        sessionId,
+        sessionWhitelist: this.listSession(sessionId),
+        pending: this.pendingForSession(sessionId),
+      } : { sessionWhitelist: [], pending: [] }),
+    }
+  }
+
+  /** Serialize config writes through the config editor. */
+  persist(patch) {
+    const run = async () => { await this.deps.persistPatch(patch) }
+    const next = this.writeChain.then(run, run)
+    this.writeChain = next.then(() => undefined, () => undefined)
+    return next
+  }
+
+  async updateSettings(rawPatch) {
+    if (!rawPatch || typeof rawPatch !== 'object') throw error('设置必须是对象')
+    const current = this.currentConfig()
+    const patch = {}
+    if ('level' in rawPatch) {
+      if (!LEVELS.includes(String(rawPatch.level))) throw error('自动审批级别无效')
+      patch.level = String(rawPatch.level)
+    }
+    for (const key of ['llmEnabled', 'llmUseSessionModel']) {
+      if (key in rawPatch) {
+        if (typeof rawPatch[key] !== 'boolean') throw error(`${key} 必须是布尔值`)
+        patch[key] = rawPatch[key]
+      }
+    }
+    for (const key of ['llmProvider', 'llmModel']) {
+      if (key in rawPatch) {
+        if (typeof rawPatch[key] !== 'string') throw error(`${key} 必须是字符串`)
+        const value = rawPatch[key].trim()
+        if (value.length > 200) throw error(`${key} 不能超过 200 个字符`)
+        patch[key] = value
+      }
+    }
+    if ('llmTimeoutMs' in rawPatch) {
+      const value = Number(rawPatch.llmTimeoutMs)
+      if (!Number.isInteger(value) || value < 3000 || value > 120000) throw error('模型审批超时必须在 3000–120000 毫秒之间')
+      patch.llmTimeoutMs = value
+    }
+    const merged = { ...current, ...patch }
+    if (merged.llmEnabled && !merged.llmUseSessionModel && (merged.llmProvider === '' || merged.llmModel === '')) {
+      throw error('启用模型审批且不使用会话模型时，必须填写提供方和模型')
+    }
+    if (Object.keys(patch).length > 0) await this.persist(patch)
+    return this.currentConfig()
+  }
+
+  async addRule(listName, rawRule) {
+    if (listName !== 'whitelist' && listName !== 'blacklist') throw error('名单类型无效')
+    const validated = validateRule(listName, rawRule)
+    if (!validated.ok) throw error(validated.error)
+    const current = this.currentConfig()
+    const list = current[listName]
+    const key = ruleKey(validated.entry)
+    if (list.some(item => ruleKey(item) === key)) throw error('该规则已存在')
+    const next = [...list, validated.entry]
+    await this.persist({ [listName]: next })
+    return this.currentConfig()
+  }
+
+  async removeRule(listName, key) {
+    if (listName !== 'whitelist' && listName !== 'blacklist') throw error('名单类型无效')
+    const current = this.currentConfig()
+    const list = current[listName]
+    const index = list.findIndex(item => ruleKey(item) === String(key ?? ''))
+    if (index < 0) throw error('未找到要删除的规则', 'not-found')
+    const next = list.filter((_, i) => i !== index)
+    await this.persist({ [listName]: next })
+    return this.currentConfig()
+  }
+
+  sessionIdOf(agent) {
+    const id = agent?.session?.id
+    return id === undefined || id === null ? '' : String(id)
+  }
+
+  rememberExecution(agent, callId, op) {
+    if (callId === undefined || callId === null) return
+    const sid = this.sessionIdOf(agent)
+    if (sid === '') return
+    this.prune()
+    this.contexts.set(`${sid}|${String(callId)}`, {
+      op, sessionId: sid, createdAt: this.deps.now(),
+    })
+  }
+
+  /** Build and remember the operation for a tools/pre-execute call. */
+  operationForExecution(exec) {
+    const agent = exec?.agent
+    if (!agent) return undefined
+    const workspace = this.deps.workspaceOf(agent)
+    const cwd = this.deps.cwdOf(agent) ?? workspace
+    const definition = exec.definition ?? this.deps.getToolDefinition?.(exec.name, agent)
+    const op = buildToolOperation(exec.name, exec.arguments, { cwd, workspace, definition })
+    this.rememberExecution(agent, exec.callId, op)
+    return op
+  }
+
+  operationForRequest(req) {
+    const agent = req?.agent
+    const sid = this.sessionIdOf(agent)
+    const callId = req?.callId
+    if (sid !== '' && callId !== undefined && callId !== null) {
+      const key = `${sid}|${String(callId)}`
+      const cached = this.contexts.get(key)
+      if (cached) {
+        this.contexts.delete(key)
+        return cached.op
+      }
+      const found = this.deps.findToolCall(agent, callId, req.toolName)
+      if (found && typeof found.name === 'string') {
+        const workspace = this.deps.workspaceOf(agent)
+        const cwd = this.deps.cwdOf(agent) ?? workspace
+        const op = buildToolOperation(found.name, found.arguments, {
+          cwd, workspace, definition: this.deps.getToolDefinition?.(found.name, agent),
+        })
+        this.rememberExecution(agent, callId, op)
+        this.contexts.delete(key)
+        return op
+      }
+    }
+    const workspace = this.deps.workspaceOf(agent)
+    return buildRequestOperation(req?.toolName, req?.reason, { workspace, cwd: workspace })
+  }
+
+  prune() {
+    const cutoff = this.deps.now() - 15 * 60 * 1000
+    for (const [key, value] of this.contexts) {
+      if (value.createdAt < cutoff) this.contexts.delete(key)
+    }
+    if (this.contexts.size > 1000) {
+      const oldest = [...this.contexts.entries()].sort((a, b) => a[1].createdAt - b[1].createdAt).slice(0, this.contexts.size - 1000)
+      for (const [key] of oldest) this.contexts.delete(key)
+    }
+  }
+
+  disabled() {
+    return this.disposed || this.deps.canManual() !== true
+  }
+
+  /**
+   * Handle one approval/request on behalf of the answerer waterfall.
+   * Returns an ApprovalOutcome, or `undefined` to delegate to the next answerer.
+   */
+  async handleApprovalRequest(req) {
+    if (this.disabled()) return undefined
+    const agent = req?.agent
+    const session = agent?.session
+    if (!agent || !session) return undefined
+    if (req.signal?.aborted) return 'cancelled'
+    const sid = this.sessionIdOf(agent)
+    const cfg = this.currentConfig()
+    const op = this.operationForRequest(req)
+    const workspace = this.deps.workspaceOf(agent)
+    const state = {
+      workspace,
+      level: cfg.level,
+      whitelist: cfg.whitelist,
+      blacklist: cfg.blacklist,
+      sessionWhitelist: this.sessionRulesFor(sid),
+      onceScopes: [],
+      fullAccess: this.deps.isFullAccess(agent) === true,
+      fullScriptToken: false,
+    }
+    // Requirement 14/15: blacklist first, then Harness full access.
+    if (blacklistDeep(op, state.blacklist)) return 'rejected'
+    if (state.fullAccess) return 'allowed-once'
+    const callCtx = { agent, session, sid, req, state, workspace }
+    try {
+      const result = await this.decideTop(op, state, callCtx)
+      if (result.decision === 'allow') return 'allowed-once'
+      if (result.decision === 'cancelled') return 'cancelled'
+      return 'rejected'
+    } catch (err) {
+      // Unexpected plugin errors fail closed; existing answerers are not asked
+      // after a request has already been claimed by this manager.
+      this.deps.log?.('error', 'approval decision failed', err)
+      return 'unavailable'
+    }
+  }
+
+  async decideTop(op, state, callCtx) {
+    if (op.category === 'script') return this.decideScript(op, state, callCtx)
+    return this.decideAtomic(op, state, callCtx)
+  }
+
+  async decideAtomic(op, state, callCtx) {
+    const deterministic = evaluateAtomic(op, state)
+    if (deterministic.decision !== 'manual') return deterministic
+    return this.reviewOrManual(op, state, callCtx)
+  }
+
+  async runJudge(op, state, callCtx) {
+    const cfg = this.currentConfig()
+    let verdict
+    try {
+      verdict = await this.deps.judge({
+        op, state, config: cfg, agent: callCtx.agent,
+        workspace: state.workspace, reason: callCtx.req?.reason, signal: callCtx.req?.signal,
+      })
+    } catch (err) {
+      verdict = { decision: 'uncertain', reason: `模型审批异常：${String(err?.message ?? err)}` }
+    }
+    const decision = verdict?.decision
+    if (decision === 'allow' || decision === 'reject' || decision === 'uncertain') {
+      return { decision, reason: String(verdict.reason ?? '').slice(0, 1000) }
+    }
+    return { decision: 'uncertain', reason: '模型审批返回格式无效' }
+  }
+
+  async reviewOrManual(op, state, callCtx) {
+    const cfg = this.currentConfig()
+    if (cfg.llmEnabled) {
+      const verdict = await this.runJudge(op, state, callCtx)
+      if (verdict.decision === 'allow') return { decision: 'allow', source: 'llm', reason: verdict.reason || '模型审批允许' }
+      if (verdict.decision === 'reject') return { decision: 'deny', source: 'llm', reason: verdict.reason || '模型审批拒绝' }
+    }
+    if (callCtx.req?.signal?.aborted) return { decision: 'cancelled', source: 'aborted', reason: '请求已取消' }
+    return this.requestManual(op, state, callCtx, {})
+  }
+
+  async decideScript(op, state, callCtx) {
+    const blocked = blacklistDeep(op, state.blacklist)
+    if (blocked) return { decision: 'deny', source: 'blacklist', reason: `命中黑名单：${blocked.rule.program}` }
+    if (state.fullAccess) return { decision: 'allow', source: 'full-access', reason: 'Harness 完全权限（黑名单除外）' }
+    const full = fullScriptGrant(op, state)
+    if (full) return { decision: 'allow', source: full.scope === 'permanent' ? 'permanent-whitelist' : full.scope === 'session' ? 'session-whitelist' : 'once-grant', scriptMode: 'full', reason: '脚本全量允许（仍检查黑名单）' }
+    const auto = allScriptCommandsAutoAllowed(op, state)
+    if (auto.allowed) return { decision: 'allow', source: `auto-${state.level}`, reason: auto.reason }
+    let outerGrant = normalScriptGrant(op, state)
+    if (!outerGrant) {
+      const cfg = this.currentConfig()
+      if (cfg.llmEnabled) {
+        const verdict = await this.runJudge(op, state, callCtx)
+        if (verdict.decision === 'reject') return { decision: 'deny', source: 'llm', reason: verdict.reason || '模型审批拒绝脚本' }
+        if (verdict.decision === 'allow') outerGrant = { source: 'llm' }
+      }
+      if (!outerGrant) {
+        const manual = await this.requestManual(op, state, callCtx, { script: true })
+        if (manual.decision !== 'allow') return manual
+        if (manual.scriptMode === 'full') return { ...manual, source: 'manual-full', reason: '用户全量允许脚本（仍检查黑名单）' }
+        outerGrant = { source: 'manual' }
+      }
+    }
+    for (const command of op.commands ?? []) {
+      if (callCtx.req?.signal?.aborted) return { decision: 'cancelled', source: 'aborted', reason: '请求已取消' }
+      const child = await this.decideAtomic(command, state, callCtx)
+      if (child.decision !== 'allow') {
+        if (child.decision === 'cancelled') return child
+        return { decision: 'deny', source: child.source ?? 'script-command', reason: `脚本子命令 ${command.program} 未获允许：${child.reason ?? ''}` }
+      }
+    }
+    return { decision: 'allow', source: outerGrant?.source ?? 'script-normal', reason: '脚本及其中全部命令均已通过普通模式审批' }
+  }
+
+  async requestManual(op, state, callCtx, { script = false } = {}) {
+    if (callCtx.req?.signal?.aborted) return { decision: 'cancelled', source: 'aborted', reason: '请求已取消' }
+    const requestId = `aa-${this.deps.id()}`
+    const createdAt = this.deps.now()
+    const offeredScope = scopeOptionFor(op)
+    const scope = offeredScope && !script ? {
+      ...offeredScope,
+      label: describeScope(offeredScope),
+      kinds: offeredScope.type === 'file-dir' ? ['once', 'session', 'permanent'] : ['once', 'session', 'permanent'],
+    } : null
+    const item = {
+      id: requestId,
+      sessionId: callCtx.sid,
+      createdAt,
+      category: op.category,
+      operation: publicOperation(op),
+      scope,
+      script: script ? {
+        modes: ['normal', 'full'],
+        defaultMode: 'normal',
+        commandCount: op.commands?.length ?? 0,
+        commands: (op.commands ?? []).slice(0, 40).map(command => ({
+          category: command.category,
+          kind: command.kind,
+          program: command.program,
+          args: (command.args ?? []).slice(0, 16).map(String),
+          raw: String(command.raw ?? '').slice(0, 1000),
+        })),
+      } : null,
+      reason: callCtx.req?.displayReason?.['zh-CN'] ?? callCtx.req?.displayReason?.zh ?? callCtx.req?.displayReason?.en ?? callCtx.req?.reason ?? '',
+      toolName: callCtx.req?.toolName ?? op.toolName ?? op.program,
+      canPersist: this.deps.canPersist() === true,
+    }
+    let resolvePromise
+    const promise = new Promise(resolve => { resolvePromise = resolve })
+    let done = false
+    const onAbort = () => {
+      finish({ decision: 'cancelled', source: 'aborted', reason: '请求已取消' })
+    }
+    const finish = (outcome) => {
+      if (done) return false
+      done = true
+      this.pending.delete(requestId)
+      callCtx.req?.signal?.removeEventListener('abort', onAbort)
+      resolvePromise(outcome)
+      return true
+    }
+    const entry = {
+      id: requestId, sessionId: callCtx.sid, createdAt, item, op, state, callCtx, script,
+      offeredScope, finish,
+    }
+    this.pending.set(requestId, entry)
+    callCtx.req?.signal?.addEventListener('abort', onAbort, { once: true })
+    if (this.disposed) finish({ decision: 'cancelled', source: 'disposed', reason: '插件已卸载' })
+    return promise
+  }
+
+  pendingForSession(sessionId) {
+    const sid = String(sessionId ?? '')
+    return [...this.pending.values()]
+      .filter(entry => entry.sessionId === sid)
+      .sort((a, b) => a.createdAt - b.createdAt)
+      .map(entry => entry.item)
+  }
+
+  sessionRulesFor(sessionId) {
+    return this.sessionRules.get(String(sessionId)) ?? []
+  }
+
+  listSession(sessionId) {
+    return this.sessionRulesFor(String(sessionId)).map(entry => ({
+      id: entry.id,
+      createdAt: entry.createdAt,
+      program: entry.program,
+      params: entry.params,
+      ...(entry.scriptMode ? { scriptMode: entry.scriptMode } : {}),
+      ...(entry.scope ? { scope: entry.scope } : {}),
+      description: entry.label || describeRule(entry),
+      key: ruleKey(entry),
+    }))
+  }
+
+  removeSessionEntry(sessionId, id) {
+    const sid = String(sessionId ?? '')
+    const list = this.sessionRules.get(sid)
+    if (!list) return false
+    const index = list.findIndex(entry => entry.id === String(id))
+    if (index < 0) return false
+    const snapshot = [...list]
+    list.splice(index, 1)
+    if (list.length === 0) this.sessionRules.delete(sid)
+    else this.sessionRules.set(sid, list)
+    try {
+      this.persistSessionStore()
+    } catch (err) {
+      this.sessionRules.set(sid, snapshot)
+      throw error(`无法保存会话允许列表：${String(err?.message ?? err)}`, 'persist-failed')
+    }
+    return true
+  }
+
+  addSessionEntry(sid, entry) {
+    const key = ruleKey(entry)
+    const list = this.sessionRules.get(sid) ?? []
+    const existing = list.find(item => ruleKey(item) === key)
+    if (existing) return existing
+    const created = {
+      id: `as-${this.deps.id()}`,
+      createdAt: this.deps.now(),
+      ...entry,
+      label: entry.label || describeRule(entry),
+    }
+    const nextList = [...list, created]
+    this.sessionRules.set(sid, nextList)
+    try {
+      this.persistSessionStore()
+    } catch (err) {
+      if (list.length === 0) this.sessionRules.delete(sid)
+      else this.sessionRules.set(sid, list)
+      throw error(`无法保存会话允许列表：${String(err?.message ?? err)}`, 'persist-failed')
+    }
+    return created
+  }
+
+  /**
+   * Resolve one pending manual request from the UI.
+   * Persistence failures leave the request pending and reject this call.
+   */
+  async resolvePending(sessionId, requestId, rawAction, extras = {}) {
+    const sid = String(sessionId ?? '')
+    const action = ACTION_ALIASES[String(rawAction ?? '').toLowerCase()]
+    if (!action) throw error('无效的审批动作')
+    const entry = this.pending.get(String(requestId ?? ''))
+    if (!entry) throw error('该审批请求已结束或不存在', 'not-found')
+    if (entry.sessionId !== sid) throw error('审批请求不属于当前会话', 'forbidden')
+    if (action === 'reject') {
+      entry.finish({ decision: 'deny', source: 'manual', reason: '用户拒绝' })
+      return { ok: true, action, requestId: entry.id }
+    }
+    const wantsScope = extras?.expandScope === true || extras?.scope === true
+    let cleanEntry
+    let scriptMode
+    let resultScope
+    let label
+    if (wantsScope) {
+      if (!entry.offeredScope || entry.script) throw error('当前操作不提供此范围扩展')
+      const offered = entry.offeredScope
+      const scope = offered.type === 'file-dir'
+        ? { type: 'file-dir', path: offered.path, kind: offered.kind }
+        : offered.type === 'network-domain' ? { type: 'network-domain', domain: offered.domain }
+          : { type: 'plugin-all', pluginId: offered.pluginId }
+      cleanEntry = scopeEntryFor(entry.op, scope)
+      resultScope = scope
+      label = describeScope(scope)
+    } else if (entry.op.category === 'script') {
+      scriptMode = extras?.scriptMode === 'full' ? 'full' : 'normal'
+      cleanEntry = exactEntryFor(entry.op, { scriptMode, paramsFromArgs })
+      label = `${describeRule({ ...cleanEntry, scriptMode })}` + (scriptMode === 'full' ? '（全量允许）' : '（普通允许）')
+    } else {
+      cleanEntry = exactEntryFor(entry.op, { paramsFromArgs })
+      label = describeRule(cleanEntry)
+    }
+    if (action === 'once') {
+      if (wantsScope) {
+        const onceEntry = { ...cleanEntry, label }
+        entry.state.onceScopes.push(onceEntry)
+      }
+      if (scriptMode === 'full') entry.state.fullScriptToken = true
+      entry.finish({ decision: 'allow', source: 'manual-once', reason: '用户单次允许', scriptMode, scope: resultScope?.type })
+      return { ok: true, action, requestId: entry.id, scope: resultScope?.type, scriptMode }
+    }
+    if (action === 'session') {
+      const added = this.addSessionEntry(sid, { ...cleanEntry, label })
+      entry.state.sessionWhitelist.push(added)
+      entry.finish({ decision: 'allow', source: 'manual-session', reason: '用户本会话允许', scriptMode, scope: resultScope?.type })
+      return { ok: true, action, requestId: entry.id, scope: resultScope?.type, scriptMode }
+    }
+    // permanent: persist first; only finish the pending request after the write succeeds
+    const current = this.currentConfig()
+    const key = ruleKey(cleanEntry)
+    const next = dedupeRules([...current.whitelist, cleanEntry])
+    if (!next.some(item => ruleKey(item) === key)) next.push(cleanEntry)
+    await this.persist({ whitelist: next })
+    entry.state.whitelist = dedupeRules([...entry.state.whitelist, cleanEntry])
+    entry.finish({ decision: 'allow', source: 'manual-permanent', reason: '用户永久允许', scriptMode, scope: resultScope?.type })
+    return { ok: true, action, requestId: entry.id, scope: resultScope?.type, scriptMode }
+  }
+
+  dispose() {
+    this.disposed = true
+    for (const entry of [...this.pending.values()]) {
+      entry.finish({ decision: 'cancelled', source: 'disposed', reason: '插件已卸载' })
+    }
+    this.pending.clear()
+    this.contexts.clear()
+  }
+}
+
+export { ACTION_ALIASES, describeScope }
