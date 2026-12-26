@@ -1,0 +1,44 @@
+DSH 0.3.0-rc.2 API compatibility audit (static inspection of actual npm releases)
+Source: .scratch/rc2-env/node_modules/@deepseek-ai/*@0.3.0-rc.2, Cordis 4.2.1
+Not a runtime test on rc.2. Actual live runtime verification remains on DSH Desktop 0.3.0-rc.3.
+
+[OK] engines.dsh range: >=0.3.0-rc.2
+     accepts 0.3.0-rc.2, 0.3.0-rc.3, 0.3.0, 0.3.x, 0.4.0-alpha.1, 1.x with includePrerelease:true
+     rejects 0.3.0-rc.1, 0.3.0-alpha.1 and earlier
+
+[OK] dsh-user-approval@0.3.0-rc.2
+     approval/request waterfall; allowed-once/rejected/cancelled/unavailable;
+     approval:never returns rejected before waterfall dispatch in decide()
+
+[OK] dsh-tools@0.3.0-rc.2
+     tools/pre-execute waterfall; approval bridge calls ctx.approval.request({agent,toolName,callId,...});
+     ToolExecution.definition exists; tools.get(name, scope?) accepts two args
+
+[OK] dsh-tool-pwsh@0.3.0-rc.2 / dsh-tool-fs@0.3.0-rc.2
+     sandbox_permissions + justification fields; approveEscalation internally requests ctx.approval
+     built-in tools read/write/edit/apply_patch, glob/grep, web_fetch/web_search have same names/args
+
+[OK] client slots & registration in rc.2 packages
+     conversation.input.dock (dsh-client-ui-conversation)
+     conversation.session.panel.section (dsh-client-ui-session-panel)
+     plugins.bundle.config with PluginConfigViewProps (dsh-client-ui-plugin-manager)
+     settings.section (dsh-client-ui-settings)
+     ctx.slots.register options locale/inject; session scope supplies sessionId standard prop
+     ctx.locale.register(ns, locale, dict), ctx.locale.bind(ns)
+
+[OK] dsh-llm@0.3.0-rc.2
+     LlmService.prepareCall(config, signal?, configure?) -> PreparedLlmCall{config, stream}
+     GenerateOptions.system/messages/signal/sessionId; stream chunks compatible with BlockAssembler
+
+[OK] agent/session/services
+     agent.model.current(); session.snapshotEvents(); workingDirectory.get(session)
+     permissionPresets.current(session); preset danger-full-access -> sandbox danger-full-access + approval never
+     sandboxPolicy.resolve({session}).mode; sandboxPolicy.workspaceRoot/defaultMode
+     configEditor.edit(entry, change); settings.configure({auto:false}, fiber)
+     webServer.register({kind:'exact', path, handler})
+     Cordis ~4.2.0 (resolved 4.2.1): ctx.on(event, listener, {prepend:true}) accepted
+
+[OK] upgrade guides v0.3.0-rc.1 / v0.3.0-rc.2 / v0.3.0-rc.3 / v0.3.0-rc.4 / v0.4.0-alpha.1
+     no listed item hits the plugin surfaces above (agent testing/chat tools/CUA/pi-ai/fork/exec-host/workflow/Ralph etc.)
+
+Result: no code incompatibility found statically for 0.3.0-rc.2. Runtime test on rc.2 not performed.
