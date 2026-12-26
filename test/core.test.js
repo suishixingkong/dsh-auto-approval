@@ -61,6 +61,57 @@ test('params: invalid regex never matches and validateRule reports it', () => {
   assert.deepEqual(ok.entry, { program: 'pwsh', params: '-Command；.*npm install.*' })
 })
 
+test('params: standalone * matches zero or more arguments (node install/update examples)', () => {
+  // `node *`: program node, params `*` — any node command, regardless of argument count.
+  assert.equal(paramsMatch('*', []), true)
+  assert.equal(paramsMatch('*', ['update']), true)
+  assert.equal(paramsMatch('*', ['install', 'xxx']), true)
+  assert.equal(paramsMatch('*', ['install', 'a', 'b', 'c']), true)
+  const nodeAny = { program: 'node', params: '*' }
+  assert.equal(matchRule(nodeAny, { program: 'node', args: [] }), true)
+  assert.equal(matchRule(nodeAny, { program: 'node', args: ['update'] }), true)
+  assert.equal(matchRule(nodeAny, { program: 'node', args: ['install', 'xxx'] }), true)
+  assert.equal(matchRule(nodeAny, { program: 'npm', args: ['install', 'xxx'] }), false)
+
+  // `node install *`: program node, params `install；*` — install with any trailing args,
+  // but never `node update`.
+  const nodeInstall = { program: 'node', params: 'install；*' }
+  assert.equal(matchRule(nodeInstall, { program: 'node', args: ['install', 'xxx'] }), true)
+  assert.equal(matchRule(nodeInstall, { program: 'node', args: ['install'] }), true)
+  assert.equal(matchRule(nodeInstall, { program: 'node', args: ['install', 'a', 'b'] }), true)
+  assert.equal(matchRule(nodeInstall, { program: 'node', args: ['update'] }), false)
+  assert.equal(matchRule(nodeInstall, { program: 'node', args: ['update', 'install'] }), false)
+  assert.equal(findRule([nodeInstall], { program: 'node', args: ['install', 'xxx'] }) !== undefined, true)
+  assert.equal(findRule([nodeInstall], { program: 'node', args: ['update'] }), undefined)
+
+  // Multiple wildcards and wildcard at either end work with positional regex items.
+  assert.equal(paramsMatch('*；install', ['a', 'b', 'install']), true)
+  assert.equal(paramsMatch('*；install', ['install']), true)
+  assert.equal(paramsMatch('*；install', ['install', 'x']), false)
+  assert.equal(paramsMatch('*；--flag；*', ['a', '--flag', 'b', 'c']), true)
+  assert.equal(paramsMatch('*；--flag；*', ['a', 'b']), false)
+  assert.equal(paramsMatch('*；*', []), true)
+  assert.equal(paramsMatch('*；*', ['a']), true)
+
+  // Existing single-argument regex semantics are unchanged: `.*` consumes exactly one arg.
+  assert.equal(paramsMatch('.*', []), false)
+  assert.equal(paramsMatch('.*', ['a']), true)
+  assert.equal(paramsMatch('.*', ['a', 'b']), false)
+  // Escaped `\*` is a literal asterisk argument, not the multi-argument wildcard.
+  assert.equal(paramsMatch('\\*', ['*']), true)
+  assert.equal(paramsMatch('\\*', ['a', 'b']), false)
+  assert.equal(paramsMatch('install；\\*', ['install', '*']), true)
+
+  // Rules with a wildcard have variable arity and skip the fixed-count check.
+  assert.equal(validateRule('whitelist', { program: 'read', params: '*' }).ok, true)
+  assert.equal(validateRule('whitelist', { program: 'read', params: 'install；*' }).ok, true)
+  assert.equal(validateRule('whitelist', { program: 'pwsh', params: '*', scriptMode: 'full' }).ok, true)
+  // Without a wildcard the fixed argument count check still rejects impossible rules.
+  assert.equal(validateRule('whitelist', { program: 'read', params: 'a；b' }).ok, false)
+  assert.match(describeRule({ program: 'node', params: 'install；*' }), /任意多个参数/)
+  assert.match(describeRule({ program: 'node', params: '*' }), /\*/)
+})
+
 test('rules: program matching ignores case; wildcard and scope rules behave', () => {
   const op = { category: 'other', program: 'Web_Fetch', args: ['X'] }
   assert.equal(matchRule({ program: 'web_fetch', params: '.' }, op), true)

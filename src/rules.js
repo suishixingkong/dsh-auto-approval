@@ -3,9 +3,11 @@
  *
  * A rule is `{ program, params, scriptMode?, scope? }`:
  * - `program` is an exact program/tool name (case-insensitive), or `*`;
- * - `params` is a user-facing list of regular expressions separated by `;` or `；`;
- *   every expression is matched against one positional argument using full-string,
- *   case-insensitive matching. Write `\;` for a literal semicolon.
+ * - `params` is a user-facing list of matching items separated by `;` or `；`;
+ *   every regular expression is matched against one positional argument using
+ *   full-string, case-insensitive matching. A standalone `*` item matches zero or
+ *   more arbitrary arguments (so it can consume several positional arguments).
+ *   Write `\;` for a literal semicolon and `\*` for a literal asterisk argument.
  * - scope rules carry a semantic `scope` object and match the operation they describe.
  */
 import { isInside } from './paths.js'
@@ -86,27 +88,72 @@ export function splitParams(params) {
   return out
 }
 
-/** Compile one positional pattern list. Returns `{ patterns, regexps, error? }`. */
-export function compileParams(params) {
-  const patterns = splitParams(params)
-  const regexps = []
-  for (const pattern of patterns) {
-    try {
-      regexps.push(new RegExp(`^(?:${pattern})$`, 'i'))
-    } catch (error) {
-      return { patterns, regexps, error: String(error?.message ?? error) }
-    }
-  }
-  return { patterns, regexps }
+/** Whether one split params item is the multi-argument wildcard token. */
+export function isMultiArgWildcard(pattern) {
+  return typeof pattern === 'string' && pattern.trim() === '*'
 }
 
-/** Whether a params string matches the positional argument list. */
+/**
+ * Compile one positional pattern list.
+ * Each item is either a standalone `*` wildcard (zero or more arguments) or a
+ * single-argument anchored regular expression. Returns `{ patterns, tokens, regexps, error? }`.
+ */
+export function compileParams(params) {
+  const patterns = splitParams(params)
+  const tokens = []
+  const regexps = []
+  for (const pattern of patterns) {
+    if (isMultiArgWildcard(pattern)) {
+      tokens.push({ kind: 'wildcard', pattern })
+      regexps.push(null)
+      continue
+    }
+    try {
+      const regexp = new RegExp(`^(?:${pattern})$`, 'i')
+      regexps.push(regexp)
+      tokens.push({ kind: 'regexp', pattern, regexp })
+    } catch (error) {
+      return { patterns, tokens, regexps, error: String(error?.message ?? error) }
+    }
+  }
+  return { patterns, tokens, regexps }
+}
+
+/**
+ * Whether a params string matches the positional argument list.
+ * A standalone `*` item can consume zero or more arguments; positional regex
+ * items consume exactly one argument each. Backtracking with memoization keeps
+ * lists with several wildcards cheap.
+ */
 export function paramsMatch(params, args) {
   const actual = Array.isArray(args) ? args.map(String) : []
   const compiled = compileParams(params)
   if (compiled.error) return false
-  if (compiled.regexps.length !== actual.length) return false
-  return compiled.regexps.every((re, index) => re.test(actual[index]))
+  const tokens = compiled.tokens
+  const memo = new Map()
+  const matchFrom = (patternIndex, argIndex) => {
+    if (patternIndex === tokens.length) return argIndex === actual.length
+    const key = `${patternIndex}:${argIndex}`
+    if (memo.has(key)) return memo.get(key)
+    const token = tokens[patternIndex]
+    let matched = false
+    if (token.kind === 'wildcard') {
+      // `*` may consume 0..N arguments; try each split and let later items match the rest.
+      for (let nextArg = argIndex; nextArg <= actual.length; nextArg += 1) {
+        if (matchFrom(patternIndex + 1, nextArg)) {
+          matched = true
+          break
+        }
+      }
+    } else {
+      matched = argIndex < actual.length
+        && token.regexp.test(actual[argIndex])
+        && matchFrom(patternIndex + 1, argIndex + 1)
+    }
+    memo.set(key, matched)
+    return matched
+  }
+  return matchFrom(0, 0)
 }
 
 function normalizeScope(scope) {
@@ -182,7 +229,8 @@ export function validateRule(kind, raw) {
   }
   if (!scope) {
     const expected = expectedArgCount(program)
-    if (expected !== undefined && compiled.patterns.length !== expected) {
+    const hasMultiArgWildcard = compiled.tokens.some(token => token.kind === 'wildcard')
+    if (expected !== undefined && !hasMultiArgWildcard && compiled.patterns.length !== expected) {
       return {
         ok: false,
         error: `程序 ${program} 的规范参数数量为 ${expected} 个，当前参数正则有 ${compiled.patterns.length} 个，规则将无法匹配`,
@@ -281,5 +329,6 @@ export function describeRule(rule) {
   if (normalized.scope?.type === 'network-domain') return `网络域名：${normalized.scope.domain}（含子域名）`
   if (normalized.scope?.type === 'plugin-all') return `同插件全部工具：${normalized.scope.pluginId}`
   const params = normalized.params === '' ? '（无参数）' : normalized.params
-  return `${normalized.program} ［${params}］${normalized.scriptMode === 'full' ? ' · 脚本全量允许' : ''}`
+  const hasMultiArgWildcard = splitParams(normalized.params).some(isMultiArgWildcard)
+  return `${normalized.program} ［${params}］${hasMultiArgWildcard ? ' · * 匹配任意多个参数' : ''}${normalized.scriptMode === 'full' ? ' · 脚本全量允许' : ''}`
 }

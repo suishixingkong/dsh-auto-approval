@@ -103,13 +103,15 @@ window.__ModuleLoader__.load({
       'config.blacklist.desc': '最高优先级：命中后直接拒绝，无论自动规则、白名单、模型审批或 Harness 完全权限。',
       'config.program': '程序名',
       'config.programPlaceholder': '例如 write、pwsh、web_fetch、memory_read_index',
-      'config.params': '参数列表（正则，用；分隔）',
-      'config.paramsPlaceholder': '例如 -Command；.*npm install.*',
-      'config.paramsHint': '每个正则按顺序匹配一个参数（全串匹配，忽略大小写）；用中文或英文分号分隔，写 \\; 表示字面分号。程序名写 * 可匹配任意程序。',
+      'config.params': '参数列表（正则或 *，用；分隔）',
+      'config.paramsPlaceholder': '例如 *（任意多参数）或 -Command；.*npm install.*',
+      'config.paramsHint': '每个正则按顺序匹配一个参数（全串匹配，忽略大小写）；用中文或英文分号分隔，写 \\; 表示字面分号，写 \\* 匹配字面星号。单独一项 * 匹配 0 个或多个任意参数；程序名写 * 可匹配任意程序。',
       'config.patternCount': '已识别参数正则数量',
       'config.argCountMismatch': '参数正则数量与程序规范不符，添加将被拒绝',
       'config.argCountDetail': '期望',
       'config.argCountActual': '当前',
+      'config.wildcardHint': '含多参数通配符 *（匹配 0 个或多个任意参数，数量校验按可变参数处理）',
+      'config.wildcardExample': '通配符示例：node ［*］ 匹配任意 node 命令；node ［install；*］ 只匹配 node install …，不匹配 node update。',
       'config.scriptMode': '脚本允许模式（可选）',
       'config.scriptMode.none': '不指定（普通）',
       'config.scriptMode.normal': '普通允许（逐条审批子命令）',
@@ -223,13 +225,15 @@ window.__ModuleLoader__.load({
       'config.blacklist.desc': 'Highest priority: a match is always rejected, regardless of automatic rules, allowlists, LLM approval or Harness full access.',
       'config.program': 'Program name',
       'config.programPlaceholder': 'e.g. write, pwsh, web_fetch, memory_read_index',
-      'config.params': 'Argument list (regexes separated by ;)',
-      'config.paramsPlaceholder': 'e.g. -Command；.*npm install.*',
-      'config.paramsHint': 'Each regex matches one positional argument (full string, case-insensitive). Separate with ; or ；; write \\; for a literal semicolon. Use * as the program to match any program.',
+      'config.params': 'Argument list (regex or *, separated by ;)',
+      'config.paramsPlaceholder': 'e.g. * (any arguments) or -Command；.*npm install.*',
+      'config.paramsHint': 'Each regex matches one positional argument (full string, case-insensitive). Separate with ; or ；; write \\; for a literal semicolon and \\* for a literal asterisk. A standalone * matches zero or more arbitrary arguments. Use * as the program to match any program.',
       'config.patternCount': 'Detected argument regexes',
       'config.argCountMismatch': 'Regex count does not match the canonical argument count; adding will be rejected',
       'config.argCountDetail': 'expected',
       'config.argCountActual': 'current',
+      'config.wildcardHint': 'Contains multi-argument wildcard * (matches zero or more arbitrary arguments; count validation treats it as variable arity)',
+      'config.wildcardExample': 'Wildcard examples: node [*] matches any node command; node [install；*] matches node install … but not node update.',
       'config.scriptMode': 'Script allow mode (optional)',
       'config.scriptMode.none': 'Unspecified (normal)',
       'config.scriptMode.normal': 'Normal (approve each subcommand)',
@@ -801,9 +805,11 @@ window.__ModuleLoader__.load({
       const programKey = program.trim().toLowerCase()
       const isScriptProgram = SCRIPT_PROGRAMS.has(programKey)
       const showScriptMode = isWhitelist && isScriptProgram
-      const patternCount = splitParamInput(params.trim()).length
+      const patterns = splitParamInput(params.trim())
+      const patternCount = patterns.length
+      const hasMultiWildcard = patterns.some(pattern => pattern === '*')
       const expectedCount = KNOWN_ARG_COUNTS[programKey]
-      const countMismatch = programKey !== '' && expectedCount !== undefined && patternCount !== expectedCount
+      const countMismatch = programKey !== '' && expectedCount !== undefined && !hasMultiWildcard && patternCount !== expectedCount
 
       const clearMessages = () => { setError(null); setSuccess(null) }
 
@@ -813,7 +819,8 @@ window.__ModuleLoader__.load({
         const cleanProgram = program.trim()
         if (cleanProgram === '') { setError(t('config.invalidProgram')); return }
         const cleanParams = params.trim()
-        for (const pattern of splitParamInput(cleanParams)) {
+        for (const pattern of patterns) {
+          if (pattern === '*') continue
           try { new RegExp('^(?:' + pattern + ')$', 'i') } catch (err) { setError(t('config.invalidRegex') + messageOf(err)); return }
         }
         if (countMismatch) {
@@ -919,10 +926,12 @@ window.__ModuleLoader__.load({
         h('p', { className: 'aa-note', 'data-pattern-count': patternCount },
           t('config.patternCount') + '：' + patternCount
           + (expectedCount !== undefined ? ' · ' + t('config.argCountDetail') + ' ' + expectedCount : '')),
+        hasMultiWildcard ? h('p', { className: 'aa-note', 'data-multi-wildcard': 'true' }, t('config.wildcardHint')) : null,
         countMismatch ? h('p', { className: 'aa-error', role: 'status' },
           t('config.argCountMismatch') + ' (' + t('config.argCountDetail') + ' ' + expectedCount + ', ' + t('config.argCountActual') + ' ' + patternCount + ')') : null,
         h('p', { className: 'aa-note' }, t('config.paramsHint')),
         h('p', { className: 'aa-note' }, t(isWhitelist ? 'config.whitelistExample' : 'config.blacklistExample')),
+        h('p', { className: 'aa-note' }, t('config.wildcardExample')),
         error ? h('p', { className: 'aa-error', role: 'alert' }, error) : null,
         success ? h('p', { className: 'aa-success', role: 'status' }, success) : null,
       )
@@ -1162,6 +1171,7 @@ window.__ModuleLoader__.load({
     exports.apply = apply
     exports.inject = ['slots', 'locale']
     exports.getSessionEntryView = sessionEntryView
+    exports.splitParamInput = splitParamInput
     return module.exports
   },
 })
