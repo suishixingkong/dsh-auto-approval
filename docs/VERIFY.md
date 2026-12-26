@@ -15,16 +15,16 @@ npm pack --dry-run --json
 
 结果：
 
-- `npm test`：**48 / 48 通过，0 失败**（输出保存在 `dsh-auto-approval/artifacts/test-output.txt`）。
+- `npm test`：**53 / 53 通过，0 失败**（输出保存在 `dsh-auto-approval/artifacts/test-output.txt`）。
 - `npm run check`：四个入口脚本 `node --check` 全部通过（`artifacts/check-output.txt`）。
 - `npm pack --dry-run --json`：退出码 0（`artifacts/pack.json`），打包内容包含：
   `src/client.js`、`src/engine.js`、`src/index.js`、`src/llm-judge.js`、`src/manager.js`、`src/operations.js`、`src/paths.js`、`src/rules.js`、`src/script.js`、`cordis.patch.yml`、`locale/zh.json`、`locale/en.json`、`icon.svg`、`package.json`、`README.md`、`CHANGELOG.md`、`LICENSE`、`docs/VERIFY.md`。
 
 测试分组与覆盖点：
 
-- `test/core.test.js`（18 项）：参数转义/分号转义/正则校验、程序名匹配、范围规则、路径分类、五类操作提炼、脚本拆解（管道/引号/嵌套 shell/重定向/编码命令/cd）、低/中/高自动规则、完全权限、黑名单深查（含脚本子命令与补丁逐文件）、目录/域名/同插件范围授予、脚本普通/全量模式、高危与系统/隐私路径判定、`apply_patch` 混合写删（`mixed` 不提供纯写入目录范围、逐文件风险）、固定参数数量/非脚本 `scriptMode` 校验。
-- `test/manager.test.js`（20 项）：人工四项决定的会话/单次/永久效果、会话列表移除、永久白名单重载后仍生效、黑名单优先于白名单/自动规则/LLM/完全权限、LLM 允许/拒绝/不确定转人工、文件目录/域名/同插件范围（单次/会话）、脚本普通模式逐条人工审批、脚本全量允许、脚本会话/永久模式的普通/全量差异、规则增删校验、设置校验、中止/卸载取消、会话列表文件持久化与恢复、**会话保存失败回滚且保持待审批、撤销失败保留条目**、LLM 输出解析和流式 mock。
-- `test/host.test.js`（5 项）：真实调用 `src/index.js` 的 `apply`，以真实 Node HTTP 服务器承载插件注册的路由与 mock DSH 服务，验证：`tools/pre-execute` 缓存上下文并拦截黑名单；`approval/request` → 人工待审批 → HTTP `/state` 查询 → `/decide` 决策 → 工具恢复；会话列表删除；跨源请求 403；规则与设置 API 写入配置代理；LLM 不确定性降级；永久范围授权与脚本全量授权；完全权限下的 `approval.request` 服务包装对白名单外操作放行、黑名单拒绝。
+- `test/core.test.js`（19 项）：参数转义/分号转义/正则校验、程序名匹配、范围规则、路径分类、五类操作提炼、脚本拆解（管道/引号/嵌套 shell/重定向/编码命令/cd）、低/中/高自动规则、完全权限、黑名单深查（含脚本子命令与补丁逐文件）、目录/域名/同插件范围授予、脚本普通/全量模式、高危与系统/隐私路径判定、`apply_patch` 混合写删（`mixed` 不提供纯写入目录范围、逐文件风险）、固定参数数量/非脚本 `scriptMode` 校验、**独立 `*` 多参数通配符（`node *` / `node install *`、多个通配符、`.*` 兼容、`\*` 字面星号、通配符跳过固定数量校验）**。
+- `test/manager.test.js`（23 项）：人工四项决定的会话/单次/永久效果、会话列表移除、永久白名单重载后仍生效、黑名单优先于白名单/自动规则/LLM/完全权限、LLM 允许/拒绝/不确定转人工、文件目录/域名/同插件范围（单次/会话）、脚本普通模式逐条人工审批、脚本全量允许、脚本会话/永久模式的普通/全量差异、规则增删校验、设置校验、中止/卸载取消、会话列表文件持久化与恢复、**会话保存失败回滚且保持待审批、撤销失败保留条目**、LLM 输出解析和流式 mock、**配置更新后已显示人工卡立即重评（白名单/黑名单/级别/启用 LLM）、普通脚本子命令间实时读取最新规则**。
+- `test/host.test.js`（6 项）：真实调用 `src/index.js` 的 `apply`，以真实 Node HTTP 服务器（`node:http` 客户端，避免临时端口落入 fetch bad-port 列表）承载插件注册的路由与 mock DSH 服务，验证：`tools/pre-execute` 缓存上下文并拦截黑名单；`approval/request` → 人工待审批 → HTTP `/state` 查询 → `/decide` 决策 → 工具恢复；会话列表删除；跨源请求 403；规则与设置 API 写入配置代理；LLM 不确定性降级；永久范围授权与脚本全量授权；完全权限下的 `approval.request` 服务包装对白名单外操作放行、黑名单拒绝；**`loader/volatile-update` 外部配置提交后待审批请求立即自动通过/拒绝**。
 - `test/client.test.js`（1 项）：加载真实 `src/client.js` bundle，验证 `window.__ModuleLoader__.load` 工厂注册、中英文字典键集合一致、样式仅使用 DSH 别名/回退、四个客户端槽位及对应 id/key/order/locale 均正确。
 - `test/manifest.test.js`（4 项）：bundle/patch/client/exports/engines 清单、locale 元数据、SVG 图标无脚本/无文本/无背景且尺寸合规、README 关键内容与 CHANGELOG；使用 `semver.satisfies(..., {includePrerelease:true})` 验证 `engines.dsh` 接受 `0.3.0-rc.2/0.3.0-rc.3/0.3.0/0.3.x/0.4.0-alpha.1/1.x`、拒绝 `0.3.0-rc.1`/`0.3.0-alpha.1` 及更早版本。
 
@@ -130,10 +130,20 @@ npm pack --dry-run --json
 - 对照 npm 上 `@deepseek-ai/dsh@0.4.0-alpha.1` 的 `docs/upgrade-guide` 审计本插件使用的 API：`0.4.0-alpha.1` 的 Cordis listener options 改为 `EventOptions` 对象，本插件已使用 `ctx.on(event, handler, { prepend: true })`；未依赖 auxiliary-model 标题/Timeline 配置、`agentCarrier`、subagent、worktree 或持久化后端等升级项。`0.3.0-rc.4`/`0.3.0-rc.3` 的升级条目未发现命中本插件所用接口。
 - **实测边界**：真实运行仅在当前安装的 `0.3.0-rc.3` 完成；`0.3.0-rc.2` 为实际发布包 API/源码逐项静态核对，`0.4.0-alpha.1` 为升级指南/API 审计，二者都不是对应版本的运行实测。剩余版本敏感点为完全权限下对 `ctx.approval.request` 的服务包装；若未来签名变化，包装会安全退化但可能需要适配，已在 README 中说明。
 
-## 9. 结论
+## 9. 本轮增强：规则立即生效、多参数通配符与黑白名单折叠
+
+- **更新规则立即生效（修复用户反馈）**：
+  - 根因：主机侧读取 volatile 配置本身是实时的，但 `ApprovalManager` 在每次审批/脚本开始时把 `level/whitelist/blacklist` 复制进 `state`；已显示的人工审批卡和普通脚本的后续子命令持有旧快照。配置页修改会落盘并更新配置引用，但等待中的人工请求不会主动重新评估。
+  - 修复：`decideAtomic`/`decideScript` 每次决策前通过 `refreshState` 重新读取当前配置、会话白名单与完全权限；`ApprovalManager.persist` 成功后调度 `reconcilePending`；主机监听 `loader/volatile-update` 以覆盖非本 UI 的 volatile 配置提交。已等待中的原子审批卡在命中新白名单/自动级别时立即自动允许，命中新黑名单时立即自动拒绝；启用 LLM 后立即调用模型，仍不确定则保留卡片；普通脚本在子命令之间使用最新规则。
+  - 配置页在顶部也显示「保存设置」按钮及“有未保存的修改”提示，避免只改级别后未在页面下方点击保存而误以为已生效；`node --test` 新增 manager/host 回归测试覆盖白名单、黑名单、级别、启用 LLM、脚本子命令间刷新与 `loader/volatile-update`。
+- **参数列表多参数通配符 `*`**：独立匹配项 `*` 匹配 0 个或多个任意参数（如 `node` + `*` 匹配 `node update`、`node install xxx`；`node` + `install；*` 只匹配 `node install …`，不匹配 `node update`）；`.*` 仍只匹配一个参数，`\*` 匹配字面星号。含 `*` 的规则按可变参数处理，跳过固定参数数量校验；主机规则引擎、配置页提示/占位符/示例、README 与 core/client 测试已同步。
+- **黑白名单折叠**：`RuleEditor` 对超过 64 个字符的白名单/黑名单规则描述默认折叠为摘要（`…` 结尾），条目下提供「展开 / 收起」按钮，带 `aria-expanded`/`aria-controls`；每个名单标题旁提供「收起名单 / 展开名单」切换整个列表（添加表单保持可见，添加新规则后自动展开）。`test/client.test.js` 新增 `getRuleEntryView` 断言覆盖 64/65 字符边界、默认折叠与手动展开；README/CHANGELOG 同步。
+- 最终验证：`npm test` **53 / 53 通过**；`npm run check` 与 `npm pack --dry-run` 返回 0。实际可视/点击仍受 CUA 限制，待用户在已认证的 DSH 页面中目视核对（重点：展开/收起按钮、顶部保存按钮、通配符提示）。
+
+## 10. 结论
 
 - 功能实现：15 项需求均映射到代码与自动化测试；核心逻辑、Host 接线、客户端 bundle 注册、打包清单、UX 审查问题修复与兼容范围通过验证。
 - 安装：DSH desktop profile 中 `include:dsh-auto-approval` 处于 `active`，4 个客户端槽位 active。
 - 兼容性：`engines.dsh: >=0.3.0-rc.2`，使用 DSH 同语义的 `includePrerelease` 断言覆盖 `0.3.0-rc.2` 与 v0.3.0 及以上；实际运行验证版本为 `0.3.0-rc.3`；`0.3.0-rc.2` 完成实际发布包 API 静态核对，`0.4.0-alpha.1` 完成升级指南/API 审计。
 - 许可：采用 **MITNC-1.1（MIT + No Capture License，SPDX `LicenseRef-MITNC-1.1`）**。上游 v1.1 `LICENSE` 的 SHA-256 为 `0949c23956044756098dd944286457dcaceb2d894a81a5b9e5705468c3a9b35b`，仅将版权人行替换为 `Copyright (c) 2026 suishixingkong`；`package.json` 使用 `"license": "SEE LICENSE IN LICENSE"`。清单测试校验许可标题、SPDX 行与版权人。
-- 待人工目视：实际浏览器中的 UI 渲染与交互点击（受 CUA 授权超时限制，非代码/安装失败）。
+- 待人工目视：实际浏览器中的 UI 渲染与交互点击（受 CUA 授权超时限制，非代码或安装失败）。
