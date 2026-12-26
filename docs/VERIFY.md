@@ -15,16 +15,16 @@ npm pack --dry-run --json
 
 结果：
 
-- `npm test`：**53 / 53 通过，0 失败**（输出保存在 `dsh-auto-approval/artifacts/test-output.txt`）。
+- `npm test`：**58 / 58 通过，0 失败**（输出保存在 `dsh-auto-approval/artifacts/test-output.txt`）。
 - `npm run check`：四个入口脚本 `node --check` 全部通过（`artifacts/check-output.txt`）。
 - `npm pack --dry-run --json`：退出码 0（`artifacts/pack.json`），打包内容包含：
   `src/client.js`、`src/engine.js`、`src/index.js`、`src/llm-judge.js`、`src/manager.js`、`src/operations.js`、`src/paths.js`、`src/rules.js`、`src/script.js`、`cordis.patch.yml`、`locale/zh.json`、`locale/en.json`、`icon.svg`、`package.json`、`README.md`、`CHANGELOG.md`、`LICENSE`、`docs/VERIFY.md`。
 
 测试分组与覆盖点：
 
-- `test/core.test.js`（19 项）：参数转义/分号转义/正则校验、程序名匹配、范围规则、路径分类、五类操作提炼、脚本拆解（管道/引号/嵌套 shell/重定向/编码命令/cd）、低/中/高自动规则、完全权限、黑名单深查（含脚本子命令与补丁逐文件）、目录/域名/同插件范围授予、脚本普通/全量模式、高危与系统/隐私路径判定、`apply_patch` 混合写删（`mixed` 不提供纯写入目录范围、逐文件风险）、固定参数数量/非脚本 `scriptMode` 校验、**独立 `*` 多参数通配符（`node *` / `node install *`、多个通配符、`.*` 兼容、`\*` 字面星号、通配符跳过固定数量校验）**。
-- `test/manager.test.js`（23 项）：人工四项决定的会话/单次/永久效果、会话列表移除、永久白名单重载后仍生效、黑名单优先于白名单/自动规则/LLM/完全权限、LLM 允许/拒绝/不确定转人工、文件目录/域名/同插件范围（单次/会话）、脚本普通模式逐条人工审批、脚本全量允许、脚本会话/永久模式的普通/全量差异、规则增删校验、设置校验、中止/卸载取消、会话列表文件持久化与恢复、**会话保存失败回滚且保持待审批、撤销失败保留条目**、LLM 输出解析和流式 mock、**配置更新后已显示人工卡立即重评（白名单/黑名单/级别/启用 LLM）、普通脚本子命令间实时读取最新规则**。
-- `test/host.test.js`（6 项）：真实调用 `src/index.js` 的 `apply`，以真实 Node HTTP 服务器（`node:http` 客户端，避免临时端口落入 fetch bad-port 列表）承载插件注册的路由与 mock DSH 服务，验证：`tools/pre-execute` 缓存上下文并拦截黑名单；`approval/request` → 人工待审批 → HTTP `/state` 查询 → `/decide` 决策 → 工具恢复；会话列表删除；跨源请求 403；规则与设置 API 写入配置代理；LLM 不确定性降级；永久范围授权与脚本全量授权；完全权限下的 `approval.request` 服务包装对白名单外操作放行、黑名单拒绝；**`loader/volatile-update` 外部配置提交后待审批请求立即自动通过/拒绝**。
+- `test/core.test.js`（20 项）：参数转义/分号转义/正则校验、程序名匹配、范围规则、路径分类、五类操作提炼、脚本拆解（管道/引号/嵌套 shell/重定向/编码命令/cd）、低/中/高自动规则、完全权限、黑名单深查（含脚本子命令与补丁逐文件）、目录/域名/同插件范围授予、脚本普通/全量模式、高危与系统/隐私路径判定、`apply_patch` 混合写删（`mixed` 不提供纯写入目录范围、逐文件风险）、固定参数数量/非脚本 `scriptMode` 校验、独立 `*` 多参数通配符、**截图同款只读 Git 脚本与 npm check 脚本在真实同级 Desktop 项目目录下高级自动允许（不再误判 Desktop 整目录为隐私）**。
+- `test/manager.test.js`（26 项）：人工四项决定的会话/单次/永久效果、会话列表移除、永久白名单重载后仍生效、黑名单优先于白名单/自动规则/LLM/完全权限、LLM 允许/拒绝/不确定转人工、文件目录/域名/同插件范围（单次/会话）、脚本普通模式逐条人工审批、脚本全量允许、脚本会话/永久模式的普通/全量差异、规则增删校验、设置校验、中止/卸载取消、会话列表文件持久化与恢复、**会话保存失败回滚且保持待审批、撤销失败保留条目**、LLM 输出解析和流式 mock、配置更新后已显示人工卡立即重评、普通脚本子命令间实时读取最新规则、**会话允许条目自动审批计数（人工批准不计、仅命中自动放行时递增、按条目持久化与恢复、范围/全量脚本/普通脚本外层与子命令分别计数）**、**完全权限/外部级别改变时待审批卡确定性重评且轮询不重复调用模型**。
+- `test/host.test.js`（7 项）：真实调用 `src/index.js` 的 `apply`，以真实 Node HTTP 服务器承载插件注册的路由与 mock DSH 服务，验证 `tools/pre-execute`、`approval/request`、`/state` 与 `/decide`、会话列表删除、跨源 403、规则/设置 API、LLM 不确定降级、永久范围与脚本全量授权、完全权限包装、`loader/volatile-update` 立即重评，以及 **GET `/state` 在切换到完全权限或外部修改级别后自动结算已显示的旧审批卡，并回传会话条目的 `useCount`**。
 - `test/client.test.js`（1 项）：加载真实 `src/client.js` bundle，验证 `window.__ModuleLoader__.load` 工厂注册、中英文字典键集合一致、样式仅使用 DSH 别名/回退、四个客户端槽位及对应 id/key/order/locale 均正确。
 - `test/manifest.test.js`（4 项）：bundle/patch/client/exports/engines 清单、locale 元数据、SVG 图标无脚本/无文本/无背景且尺寸合规、README 关键内容与 CHANGELOG；使用 `semver.satisfies(..., {includePrerelease:true})` 验证 `engines.dsh` 接受 `0.3.0-rc.2/0.3.0-rc.3/0.3.0/0.3.x/0.4.0-alpha.1/1.x`、拒绝 `0.3.0-rc.1`/`0.3.0-alpha.1` 及更早版本。
 
@@ -138,12 +138,28 @@ npm pack --dry-run --json
   - 配置页在顶部也显示「保存设置」按钮及“有未保存的修改”提示，避免只改级别后未在页面下方点击保存而误以为已生效；`node --test` 新增 manager/host 回归测试覆盖白名单、黑名单、级别、启用 LLM、脚本子命令间刷新与 `loader/volatile-update`。
 - **参数列表多参数通配符 `*`**：独立匹配项 `*` 匹配 0 个或多个任意参数（如 `node` + `*` 匹配 `node update`、`node install xxx`；`node` + `install；*` 只匹配 `node install …`，不匹配 `node update`）；`.*` 仍只匹配一个参数，`\*` 匹配字面星号。含 `*` 的规则按可变参数处理，跳过固定参数数量校验；主机规则引擎、配置页提示/占位符/示例、README 与 core/client 测试已同步。
 - **黑白名单折叠**：`RuleEditor` 对超过 64 个字符的白名单/黑名单规则描述默认折叠为摘要（`…` 结尾），条目下提供「展开 / 收起」按钮，带 `aria-expanded`/`aria-controls`；每个名单标题旁提供「收起名单 / 展开名单」切换整个列表（添加表单保持可见，添加新规则后自动展开）。`test/client.test.js` 新增 `getRuleEntryView` 断言覆盖 64/65 字符边界、默认折叠与手动展开；README/CHANGELOG 同步。
-- 最终验证：`npm test` **53 / 53 通过**；`npm run check` 与 `npm pack --dry-run` 返回 0。实际可视/点击仍受 CUA 限制，待用户在已认证的 DSH 页面中目视核对（重点：展开/收起按钮、顶部保存按钮、通配符提示）。
+- 最终验证：`npm test` **53 / 53 通过**（该轮）；`npm run check` 与 `npm pack --dry-run` 返回 0。实际可视/点击仍受 CUA 限制，待用户在已认证的 DSH 页面中目视核对（重点：展开/收起按钮、顶部保存按钮、通配符提示）。
 
-## 10. 结论
+## 10. 本次修复：高级自动审批/完全权限仍要求手工授权，以及会话允许自动审批计数
+
+- **用户反馈**：已切到高级自动审批，甚至切到完全权限，但一个已有会话（`session-0e4020a0-aec0-4a2d-9236-bf02dec394cf`）仍弹出人工审批卡；同时要求会话信息框的已人工允许列表为每个操作增加“触发自动审批多少次”计数。
+- **真实会话日志定位**：解码 `~/.dsh/sessions/.../session-0e4020a0.../session.v4.jsonl.zstd`（拼接 1050 个 Zstandard 帧）核对 `approval/asked`/`approval/decided`、`permission/preset`、`tool/call`：
+  - 用户反馈截图中的 Git 只读脚本（`Write-Output ...; git status --short --branch; git log ...; git config user.name ...`，11 条子命令）与之后的 `npm run check` 脚本，工具参数 `workdir` 为 `C:\Users\confu\Desktop\test\dsh-memory`，而会话创建时工作空间是 `C:\Users\confu\Desktop\test2`。
+  - 旧版 `paths.js` 把整个 `Desktop` 列为个人隐私目录，因此高级自动审批把这些 Desktop 上的普通项目路径误判为“访问个人隐私目录 Desktop”，转入人工卡；低/中级同样不能自动放行（低级只允许当前工作空间内）。
+  - 另一个待审批卡在会话由工作区内修改切到完全权限（`permission/preset: danger-full-access` + `approval/policy: never`）后仍保持可见，直到用户手动点击——因为旧代码只在审批开始或插件 Config 修改时判断，没有在 `GET /state` 轮询时按最新会话权限重评已显示的卡。
+- **修复**：
+  - `src/paths.js`：从整个主目录隐私目录列表中移除 `Desktop`；仍保护 `Documents`/`Downloads`/`Pictures`/`Videos`/`Music`/`OneDrive`/`Dropbox`、`.ssh`/`.aws` 等凭据目录及 `.env*`、`id_rsa`、`*.pem`、`secrets.json`、浏览器资料等敏感文件名。桌面同级项目不再仅因位置被拦截；自定义敏感目录可加入黑名单。
+  - `src/manager.js`：`reconcilePending` 支持 `sessionId` 过滤与 `allowLlm:false` 的确定性重评；`GET /state` 在返回前对当前会话待审批项执行该重评，因此在完全权限切换、外部级别提交等场景下旧卡会在下一次 600ms 轮询中自动得到 `allowed-once`/`rejected` 或继续等待，且不会反复调用模型。
+  - 计数：`ApprovalManager` 在 `decideAtomic` / `decideScript` / 待审批重评中仅当 `session-whitelist` 条目实际命中并放行时递增条目的 `useCount`（一等公民：会话精确条目、范围条目、全量脚本外层条目、普通脚本外层及各子命令条目分别计数；人工批准加入不计；永久/单次/完全权限/自动规则直接放行未用到会话条目不计数）；计数经微任务合并写盘，随 `session-allows.json` 持久化并在恢复后保留；`listSession` 返回 `useCount`，`GET /state` 的 `sessionWhitelist` 直接包含该字段。
+  - `src/client.js`：会话信息面板每个允许条目的标签行新增「自动审批 N 次」徽标（`data-auto-approve-count="N"`），短条目与折叠的长条目均可见；中英文新增 `session.autoApproved`/`session.times`。
+- **测试**：新增截图同款脚本真实 Desktop 同级 workdir 的高级自动允许、Desktop 项目路径不再隐私但敏感文件名仍隐私、待审批卡在外部完全权限/级别变化时自动结算且轮询不调用模型、会话精确/范围/全量脚本/普通脚本计数与恢复、GET `/state` 回传 `useCount` 等回归测试；`npm test` **58 / 58 通过**，`npm run check` 退出码 0。
+- **真实环境复核**：`plugin_manager set_plugin target=include:dsh-auto-approval enabled=true` 返回 `application: applied`、`warnings: []`；`list_plugins` 确认 `include:dsh-auto-approval` 为 `active`。插件重载会取消旧进程中尚未回答的审批请求（日志中 `approval/decided: cancelled`、`SandboxEscalationError/SANDBOX_ESCALATION_CANCELLED`），因此需要用户重新触发一次该操作；重载后未观察到新的自动放行日志（该会话当时停在待回答状态），新逻辑由上述 Host HTTP/管理器与真实会话脚本解析的回归测试覆盖。客户端在已认证 DSH 页面中显示计数徽标仍需刷新/重启后目视确认（CUA 仍不可用）。
+
+## 11. 结论
 
 - 功能实现：15 项需求均映射到代码与自动化测试；核心逻辑、Host 接线、客户端 bundle 注册、打包清单、UX 审查问题修复与兼容范围通过验证。
 - 安装：DSH desktop profile 中 `include:dsh-auto-approval` 处于 `active`，4 个客户端槽位 active。
 - 兼容性：`engines.dsh: >=0.3.0-rc.2`，使用 DSH 同语义的 `includePrerelease` 断言覆盖 `0.3.0-rc.2` 与 v0.3.0 及以上；实际运行验证版本为 `0.3.0-rc.3`；`0.3.0-rc.2` 完成实际发布包 API 静态核对，`0.4.0-alpha.1` 完成升级指南/API 审计。
 - 许可：采用 **MITNC-1.1（MIT + No Capture License，SPDX `LicenseRef-MITNC-1.1`）**。上游 v1.1 `LICENSE` 的 SHA-256 为 `0949c23956044756098dd944286457dcaceb2d894a81a5b9e5705468c3a9b35b`，仅将版权人行替换为 `Copyright (c) 2026 suishixingkong`；`package.json` 使用 `"license": "SEE LICENSE IN LICENSE"`。清单测试校验许可标题、SPDX 行与版权人。
-- 待人工目视：实际浏览器中的 UI 渲染与交互点击（受 CUA 授权超时限制，非代码或安装失败）。
+- 本轮修复：Desktop 同级项目不再被误判为个人隐私，高级自动审批可自动放行该只读 Git 检查与 npm check 脚本；完全权限/外部级别切换后旧待审批卡在轮询中自动重评；会话允许条目新增自动审批计数并持久化。
+- 待人工目视：实际浏览器中的 UI 渲染与交互点击、会话面板新增的「自动审批 N 次」徽标（受 CUA 授权超时限制，非代码或安装失败）。
