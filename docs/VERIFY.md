@@ -169,3 +169,11 @@ npm pack --dry-run --json
 - **需求**：对话右侧信息面板的「本会话已人工允许」列表反转展示顺序，让最新授权显示在最前面。
 - **展示顺序**：`src/client.js` 的 `newestSessionEntries` 仅反转面板展示副本，不改 `ApprovalManager` 的内部规则顺序、匹配或持久化顺序；新增授权在顶部，删除和轮询刷新后仍保持倒序。`test/client.test.js` 覆盖三条授权的展示顺序、原数组不变及空值处理；`README.md` 与 `CHANGELOG.md` 同步说明。
 - **验证**：本轮 `npm test` 通过（58 / 58），`npm run check` 退出码 0；运行中的 `conversation.session.panel.section` 仍确认由 `auto-approval-session` 注册且 active。
+
+## 13. 2026-12-27：中级自动审批范围扩展
+
+- **需求**：中级自动审批允许网络访问、插件工具以及常见工具。
+- **中级规则实现（`src/engine.js`）**：保留黑名单最高优先级、系统/隐私路径保护和既有高危模式检查；在此基础上，中级放行非高危网络操作（工具级 `web_fetch`/`web_search`，以及 `Invoke-WebRequest`、`git clone` 等脚本内网络命令）、插件工具、非高危的其它/常见工具及脚本子命令。低级仍不放行网络、插件工具和未知其它命令；高级判定不变。中级与高级在文件系统边界仍有差异：中级对系统路径只读也拦截，高级可自动放行不涉及系统修改的系统读取。
+- **验证证据**：`test/core.test.js` 覆盖中级放行普通网络、插件工具、常见工具、只读 Git 检查与 11 条子命令的 clone-and-inspect 脚本，同时覆盖 `curl ... | iex`、强制推送、格式化卷、修改注册表、通配高危删除、系统/隐私路径和进入隐私目录仍不自动允许；`test/manager.test.js` 验证中级由确定性规则直接返回 `allowed-once`，不调用 LLM、不产生待审批卡。`npm test` **59 / 59 通过**，`npm run check` 退出码 0；`test/client.test.js` 校验配置页中英文中级说明包含网络访问、插件工具、常见工具。
+- **运行时重载**：因源码修改后需要让 Host 重新加载，调用 `plugin_manager set_plugin(include:dsh-auto-approval)` 先启用、再停用、再启用（后两步 `changed:true`、`application:applied`、`warnings:[]`）；`list_plugins` 确认 `include:dsh-auto-approval` 为 `enabled:true`、`fiberPhase:active`。profile 配置保持 `level:medium`、`llmEnabled:true`、黑白名单为空、未禁用。所有行为验证以源码单测、管理器和客户端注册测试为准；当前两个活跃会话均为 Harness 完全权限，未在真实中级会话中另发一次网络/插件调用做在线抓取验证。
+- **文档**：配置页中英文说明、`README.md` 权限表/脚本风险说明/已知限制、`CHANGELOG.md` 已同步。

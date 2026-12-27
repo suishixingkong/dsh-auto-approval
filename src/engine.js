@@ -140,7 +140,7 @@ export function autoAllowed(op, state) {
     return { allowed: true, reason: '非高危文件操作' }
   }
   if (op.category === 'network') {
-    if (level !== 'high') return { allowed: false, reason: '网络访问需要人工/模型审批' }
+    if (level === 'low') return { allowed: false, reason: '网络访问需要人工/模型审批' }
     if (isCommandOp(op)) {
       const risks = commandRiskReasons(op, { workspace })
       if (risks.length > 0) return { allowed: false, reason: risks.join('；') }
@@ -148,8 +148,8 @@ export function autoAllowed(op, state) {
     return { allowed: true, reason: '非高危网络操作' }
   }
   if (op.category === 'plugin') {
-    if (level !== 'high') return { allowed: false, reason: '插件工具需要人工/模型审批' }
-    return { allowed: true, reason: '高级级别允许非黑名单插件工具' }
+    if (level === 'low') return { allowed: false, reason: '插件工具需要人工/模型审批' }
+    return { allowed: true, reason: '中/高级别允许非黑名单插件工具' }
   }
   if (op.category === 'other') {
     if (isCommandOp(op)) {
@@ -174,11 +174,11 @@ export function autoAllowed(op, state) {
         ? { allowed: true, reason: '只读/无副作用命令' }
         : { allowed: false, reason: '未知操作' }
     }
-    if (level === 'high') {
+    if (level === 'medium' || level === 'high') {
       if (Array.isArray(op.highRiskReasons) && op.highRiskReasons.length > 0) {
         return { allowed: false, reason: op.highRiskReasons.join('；') }
       }
-      return { allowed: true, reason: '高级级别允许非高危操作' }
+      return { allowed: true, reason: '中/高级别允许非高危常用工具' }
     }
     return { allowed: false, reason: '未知/其它类型操作需要人工或模型审批' }
   }

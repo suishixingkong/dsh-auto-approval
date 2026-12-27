@@ -80,6 +80,23 @@ test('low level: workspace file operation is allowed without pending; outside go
   assert.equal(h.manager.listSession('session-1').length, 0, 'once must not enter session list')
 })
 
+test('medium level: network, plugin tools and common tools auto-approve without LLM or manual cards', async () => {
+  const h = createHarness({ level: 'medium', llmEnabled: true })
+  const common = [
+    ['web_fetch', { url: 'https://example.com/docs' }, 'm-fetch'],
+    ['web_search', { queries: ['dsh docs'] }, 'm-search'],
+    ['memory_read_index', { scope: 'long_term' }, 'm-plugin'],
+    ['ask_user_question', { questions: [] }, 'm-other'],
+  ]
+  for (const [name, args, callId] of common) {
+    assert.equal(await h.manager.handleApprovalRequest(reqFor(h, opFor(name, args), callId)), 'allowed-once', name)
+  }
+  const cloneInspectScript = "git clone https://github.com/rusrisotto/dsh-host-monitor.git dsh-host-monitor; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; Set-Location dsh-host-monitor; Write-Host \"`n--- branch ---\"; git branch --show-current; git log -5 --oneline --decorate; Write-Host \"`n--- root files ---\"; Get-ChildItem -Force | Select-Object Mode,Length,Name; Write-Host \"`n--- tracked files ---\"; git ls-files"
+  assert.equal(await h.manager.handleApprovalRequest(reqFor(h, opFor('pwsh', { command: cloneInspectScript }), 'm-script')), 'allowed-once')
+  assert.equal(h.judgeCalls.length, 0, 'deterministic medium rules must decide before LLM review')
+  assert.equal((await pendingAfter(h.manager)).length, 0)
+})
+
 test('session allow appears in list, auto-allows next time, and can be removed', async () => {
   const h = createHarness()
   const outside = opFor('read', { file_path: OUTSIDE })
