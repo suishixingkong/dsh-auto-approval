@@ -96,6 +96,21 @@ test('client bundle registers dictionaries, styles and all four slots', async ()
   assert.equal(moduleExports.getSessionEntryView('a\n'.repeat(40), false).long, true)
   assert.equal(moduleExports.getSessionEntryView('a\nb', false).long, false)
 
+  // The session panel shows the newest grant first without mutating host order.
+  assert.equal(typeof moduleExports.getNewestSessionEntries, 'function')
+  const hostOrderedEntries = [
+    { id: 'grant-oldest', program: 'read' },
+    { id: 'grant-middle', program: 'write' },
+    { id: 'grant-newest', program: 'pwsh' },
+  ]
+  const hostOrderSnapshot = hostOrderedEntries.map(entry => entry.id)
+  const displayedEntries = moduleExports.getNewestSessionEntries(hostOrderedEntries)
+  assert.deepEqual(displayedEntries.map(entry => entry.id), ['grant-newest', 'grant-middle', 'grant-oldest'])
+  assert.deepEqual(hostOrderedEntries.map(entry => entry.id), hostOrderSnapshot)
+  assert.notEqual(displayedEntries, hostOrderedEntries)
+  assert.deepEqual(moduleExports.getNewestSessionEntries([]), [])
+  assert.deepEqual(moduleExports.getNewestSessionEntries(undefined), [])
+
   // Whitelist/blacklist rule descriptions use the same collapse rules as session entries:
   // long rule text is truncated by default and expands back to the complete string on demand.
   assert.equal(typeof moduleExports.getRuleEntryView, 'function')

@@ -163,3 +163,9 @@ npm pack --dry-run --json
 - 许可：采用 **MITNC-1.1（MIT + No Capture License，SPDX `LicenseRef-MITNC-1.1`）**。上游 v1.1 `LICENSE` 的 SHA-256 为 `0949c23956044756098dd944286457dcaceb2d894a81a5b9e5705468c3a9b35b`，仅将版权人行替换为 `Copyright (c) 2026 suishixingkong`；`package.json` 使用 `"license": "SEE LICENSE IN LICENSE"`。清单测试校验许可标题、SPDX 行与版权人。
 - 本轮修复：Desktop 同级项目不再被误判为个人隐私，高级自动审批可自动放行该只读 Git 检查与 npm check 脚本；完全权限/外部级别切换后旧待审批卡在轮询中自动重评；会话允许条目新增自动审批计数并持久化。
 - 待人工目视：实际浏览器中的 UI 渲染与交互点击、会话面板新增的「自动审批 N 次」徽标（受 CUA 授权超时限制，非代码或安装失败）。
+
+## 12. 2026-12-27：会话允许列表按最新授权优先展示
+
+- **需求**：对话右侧信息面板的「本会话已人工允许」列表反转展示顺序，让最新授权显示在最前面。
+- **展示顺序**：`src/client.js` 的 `newestSessionEntries` 仅反转面板展示副本，不改 `ApprovalManager` 的内部规则顺序、匹配或持久化顺序；新增授权在顶部，删除和轮询刷新后仍保持倒序。`test/client.test.js` 覆盖三条授权的展示顺序、原数组不变及空值处理；`README.md` 与 `CHANGELOG.md` 同步说明。
+- **验证**：本轮 `npm test` 通过（58 / 58），`npm run check` 退出码 0；运行中的 `conversation.session.panel.section` 仍确认由 `auto-approval-session` 注册且 active。

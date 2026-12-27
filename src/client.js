@@ -713,6 +713,12 @@ window.__ModuleLoader__.load({
       return sessionEntryView(description, expanded, limit)
     }
 
+    // The host appends each new session grant, so a reversed display copy puts
+    // the newest grant first without changing grant matching or persistence.
+    function newestSessionEntries(entries) {
+      return Array.isArray(entries) ? entries.slice().reverse() : []
+    }
+
     function SessionAllowlistSection(props) {
       const sessionId = props.sessionId || (props.session && props.session.id)
       const t = typeof props.t === 'function' ? props.t : fallbackT
@@ -720,7 +726,7 @@ window.__ModuleLoader__.load({
       const [removing, setRemoving] = useState(null)
       const [actionError, setActionError] = useState(null)
       const [expandedIds, setExpandedIds] = useState(() => new Set())
-      const entries = state && Array.isArray(state.sessionWhitelist) ? state.sessionWhitelist : []
+      const entries = newestSessionEntries(state && state.sessionWhitelist)
 
       useEffect(() => {
         setExpandedIds(prev => (prev.size === 0 ? prev : new Set()))
@@ -1243,6 +1249,7 @@ window.__ModuleLoader__.load({
     exports.inject = ['slots', 'locale']
     exports.getSessionEntryView = sessionEntryView
     exports.getRuleEntryView = ruleEntryView
+    exports.getNewestSessionEntries = newestSessionEntries
     exports.splitParamInput = splitParamInput
     return module.exports
   },
