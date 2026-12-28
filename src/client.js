@@ -15,6 +15,9 @@ window.__ModuleLoader__.load({
     const ROUTE = '/dsh-auto-approval'
     const SESSION_ENTRY_PREVIEW_LIMIT = 64
     const RULE_ENTRY_PREVIEW_LIMIT = 64
+    // Session panel sorts static sections and activities ascending by order.
+    // Built-in background-jobs uses 300; keep this allowlist after it.
+    const SESSION_PANEL_ORDER = 400
 
     const zh = {
       'panel.title': '自动审批',
@@ -73,6 +76,8 @@ window.__ModuleLoader__.load({
       'session.removeError': '删除失败',
       'session.expand': '展开',
       'session.collapse': '收起',
+      'session.expandList': '展开列表',
+      'session.collapseList': '折叠列表',
       'session.scope': '范围授权',
       'session.scriptFull': '脚本全量',
       'session.scriptNormal': '脚本普通',
@@ -223,6 +228,8 @@ window.__ModuleLoader__.load({
       'session.removeError': 'Remove failed',
       'session.expand': 'Show more',
       'session.collapse': 'Show less',
+      'session.expandList': 'Expand list',
+      'session.collapseList': 'Collapse list',
       'session.scope': 'Scope grant',
       'session.scriptFull': 'Script full',
       'session.scriptNormal': 'Script normal',
@@ -379,7 +386,14 @@ window.__ModuleLoader__.load({
 .aa-success{color:var(--dsw-alias-state-success-primary,#1c8c50);font-size:12px;line-height:18px;margin:0;overflow-wrap:anywhere}
 .aa-panel{display:flex;flex-direction:column;gap:8px;padding:2px 4px 4px;min-width:0}
 .aa-panel-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.aa-panel-toggle{width:100%;border:0;background:transparent;padding:0;color:inherit;cursor:pointer;font:inherit;text-align:left;border-radius:6px}
+.aa-panel-toggle:hover:not(:disabled) .aa-panel-title{color:var(--dsw-alias-brand-primary,#4d6bfe)}
+.aa-panel-toggle:disabled{cursor:default}
+.aa-panel-toggle:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#4d6bfe);outline-offset:2px}
+.aa-panel-heading{display:flex;align-items:center;gap:6px;min-width:0}
+.aa-panel-caret{color:var(--dsw-alias-label-secondary,#5c6270);font-size:11px;line-height:16px;width:10px;flex:0 0 auto;text-align:center}
 .aa-panel-title{font-weight:600;font-size:13px}
+.aa-panel-toggle-label{font-size:12px;line-height:18px;color:var(--dsw-alias-brand-primary,#4d6bfe);white-space:nowrap}
 .aa-list{display:flex;flex-direction:column;gap:6px}
 .aa-list[hidden]{display:none}
 .aa-item{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.22));border-radius:9px;padding:7px 9px;background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-bg-base,transparent));min-width:0}
@@ -785,10 +799,12 @@ window.__ModuleLoader__.load({
       const [removing, setRemoving] = useState(null)
       const [actionError, setActionError] = useState(null)
       const [expandedIds, setExpandedIds] = useState(() => new Set())
+      const [listExpanded, setListExpanded] = useState(false)
       const entries = newestSessionEntries(state && state.sessionWhitelist)
 
       useEffect(() => {
         setExpandedIds(prev => (prev.size === 0 ? prev : new Set()))
+        setListExpanded(false)
       }, [sessionId])
 
       const toggleExpanded = (id) => {
@@ -849,17 +865,33 @@ window.__ModuleLoader__.load({
         )
       })
 
+      const listId = 'aa-session-allow-list'
+      const hasEntries = entries.length > 0
+      const listToggleLabel = listExpanded ? t('session.collapseList') : t('session.expandList')
       return h('div', { className: 'aa-root aa-panel', 'data-dsh-auto-approval': 'session-panel' },
-        h('div', { className: 'aa-panel-head' },
-          h('span', { className: 'aa-panel-title' }, t('session.title')),
-          h('span', { className: 'aa-badge' }, String(entries.length)),
+        h('button', {
+          type: 'button', className: 'aa-panel-head aa-panel-toggle',
+          'data-session-list-toggle': 'true', 'aria-expanded': listExpanded,
+          ...(hasEntries ? { 'aria-controls': listId } : {}),
+          disabled: !hasEntries,
+          onClick: () => setListExpanded(expanded => !expanded),
+        },
+          h('span', { className: 'aa-panel-heading' },
+            h('span', { className: 'aa-panel-caret', 'aria-hidden': 'true' }, listExpanded ? '▾' : '▸'),
+            h('span', { className: 'aa-panel-title' }, t('session.title')),
+            h('span', { className: 'aa-badge' }, String(entries.length)),
+          ),
+          hasEntries ? h('span', { className: 'aa-panel-toggle-label' }, listToggleLabel) : null,
         ),
         items.length === 0
           ? h('p', { className: 'aa-note' }, t('session.empty'))
-          : h('div', { className: 'aa-list' }, ...items),
+          : h('div', {
+            id: listId, className: 'aa-list', 'data-session-allow-list': 'true',
+            hidden: !listExpanded,
+          }, ...items),
         actionError ? h('p', { className: 'aa-error', role: 'alert' }, t('session.removeError') + '：' + actionError) : null,
         error ? h('p', { className: 'aa-error', role: 'alert' }, error) : null,
-        h('p', { className: 'aa-note' }, t('session.note')),
+        !hasEntries || listExpanded ? h('p', { className: 'aa-note' }, t('session.note')) : null,
       )
     }
 
@@ -1488,7 +1520,7 @@ window.__ModuleLoader__.load({
       ctx.slots.inject('conversation.session.panel.section', () => ctx.slots.register({
         name: 'conversation.session.panel.section',
         id: 'auto-approval-session',
-        order: 15,
+        order: SESSION_PANEL_ORDER,
         label: () => boundT('panel.title'),
         locale: NS,
       }, SessionAllowlistSection))

@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 
 test('client bundle registers dictionaries, styles and all four slots', async () => {
   let loaded
@@ -56,10 +57,14 @@ test('client bundle registers dictionaries, styles and all four slots', async ()
   const zh = dicts.find(d => d.locale === 'zh').dict
   const en = dicts.find(d => d.locale === 'en').dict
   assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort())
-  for (const key of ['approval.allowOnce', 'approval.allowSession', 'approval.allowPermanent', 'approval.reject', 'approval.script.normal', 'approval.script.full', 'session.title', 'session.expand', 'session.collapse', 'config.whitelist.title', 'config.blacklist.title', 'config.wildcardHint', 'config.wildcardExample', 'config.collapseList', 'config.expandList', 'config.unsaved']) {
+  for (const key of ['approval.allowOnce', 'approval.allowSession', 'approval.allowPermanent', 'approval.reject', 'approval.script.normal', 'approval.script.full', 'session.title', 'session.expand', 'session.collapse', 'session.expandList', 'session.collapseList', 'config.whitelist.title', 'config.blacklist.title', 'config.wildcardHint', 'config.wildcardExample', 'config.collapseList', 'config.expandList', 'config.unsaved']) {
     assert.equal(typeof zh[key], 'string')
     assert.equal(typeof en[key], 'string')
   }
+  assert.equal(zh['session.expandList'], '展开列表')
+  assert.equal(zh['session.collapseList'], '折叠列表')
+  assert.equal(en['session.expandList'], 'Expand list')
+  assert.equal(en['session.collapseList'], 'Collapse list')
   assert.match(zh['level.medium.desc'], /网络访问/)
   assert.match(zh['level.medium.desc'], /插件工具/)
   assert.match(zh['level.medium.desc'], /常见工具/)
@@ -72,18 +77,29 @@ test('client bundle registers dictionaries, styles and all four slots', async ()
   assert.match(styleNodes[0].textContent, /\.aa-approval-dock/)
   assert.match(styleNodes[0].textContent, /\.aa-entry-toggle/)
   assert.match(styleNodes[0].textContent, /\.aa-item-desc-expanded/)
+  assert.match(styleNodes[0].textContent, /\.aa-panel-toggle/)
   const slots = registered.map(r => r.options)
   assert.deepEqual(slots.map(s => s.name).sort(), [
     'conversation.input.dock', 'conversation.session.panel.section', 'plugins.bundle.config', 'settings.section',
   ])
   assert.equal(slots.find(s => s.name === 'conversation.input.dock').id, 'auto-approval')
-  assert.equal(slots.find(s => s.name === 'conversation.session.panel.section').id, 'auto-approval-session')
+  const sessionSection = slots.find(s => s.name === 'conversation.session.panel.section')
+  assert.equal(sessionSection.id, 'auto-approval-session')
+  // Built-in background-jobs activity has order 300; keep the allowlist after it.
+  assert.equal(sessionSection.order, 400)
   assert.equal(slots.find(s => s.name === 'plugins.bundle.config').key, 'dsh-auto-approval')
   assert.equal(slots.find(s => s.name === 'settings.section').id, 'auto-approval')
   for (const entry of registered) {
     assert.equal(typeof entry.component, 'function')
     assert.equal(entry.options.locale, 'dsh-auto-approval')
   }
+  const clientSource = readFileSync(new URL('../src/client.js', import.meta.url), 'utf8')
+  assert.match(clientSource, /const \[listExpanded, setListExpanded\] = useState\(false\)/)
+  assert.match(clientSource, /'data-session-list-toggle': 'true'/)
+  assert.match(clientSource, /'data-session-allow-list': 'true'/)
+  assert.match(clientSource, /hidden: !listExpanded/)
+  assert.match(clientSource, /setListExpanded\(expanded => !expanded\)/)
+  assert.match(clientSource, /order: SESSION_PANEL_ORDER/)
 
   // Long session allowlist entries collapse to a compact preview by default.
   assert.equal(typeof moduleExports.getSessionEntryView, 'function')
