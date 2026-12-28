@@ -1,12 +1,13 @@
 /** Stateful approval manager: pending manual requests, session grants, config writes. */
 import { randomUUID } from 'node:crypto'
 import {
-  LEVELS, dedupeRules, describeRule, normalizeRule, paramsFromArgs, ruleKey, validateRule,
+  LEVELS, SCRIPT_PROGRAM_NAMES, dedupeRules, describeRule, normalizeRule, paramsFromArgs, ruleKey, validateRule,
 } from './rules.js'
 import {
   allScriptCommandsAutoAllowed, blacklistDeep, evaluateAtomic, exactEntryFor, exactGrant,
   fullScriptGrant, normalScriptGrant, scopeGrant, scopeOptionFor, scopeEntryFor,
 } from './engine.js'
+import { accessRuleKey, dedupeAccessRules, describeAccessRule, evaluateAccess, validateAccessRule } from './access.js'
 import {
   buildRequestOperation, buildToolOperation, publicOperation,
 } from './operations.js'
@@ -14,6 +15,8 @@ import {
 const ACTION_ALIASES = {
   'allow-once': 'once', once: 'once', 'allow-session': 'session', session: 'session',
   'allow-permanent': 'permanent', permanent: 'permanent', reject: 'reject', deny: 'reject',
+  'allow-session-program': 'session-program', 'session-program': 'session-program',
+  'allow-permanent-program': 'permanent-program', 'permanent-program': 'permanent-program',
 }
 
 const SCOPE_LABELS = { 'file-dir': '目录及子目录同类操作', 'network-domain': '所属域名', 'plugin-all': '同插件全部工具' }
@@ -785,11 +788,27 @@ export class ApprovalManager {
       return { ok: true, action, requestId: entry.id }
     }
     const wantsScope = extras?.expandScope === true || extras?.scope === true
+    const isProgramGrant = action === 'session-program' || action === 'permanent-program'
     let cleanEntry
     let scriptMode
     let resultScope
     let label
-    if (wantsScope) {
+    if (isProgramGrant) {
+      const program = String(entry.op?.program ?? '').trim()
+      if (program === '') throw error('当前操作缺少程序名，无法按程序允许')
+      const candidate = { program, params: '*' }
+      // A script program can only cover all its operations when its
+      // subcommands are allowed too; scriptMode=full expresses that while
+      // params:'*' covers arbitrary arguments. Blacklist/access denies remain.
+      if (entry.op?.category === 'script' && SCRIPT_PROGRAM_NAMES.has(program.toLowerCase())) {
+        candidate.scriptMode = 'full'
+      }
+      const validated = validateRule('whitelist', candidate)
+      if (!validated.ok) throw error(validated.error)
+      cleanEntry = validated.entry
+      scriptMode = cleanEntry.scriptMode
+      label = describeRule(cleanEntry)
+    } else if (wantsScope) {
       if (!entry.offeredScope || entry.script) throw error('当前操作不提供此范围扩展')
       const offered = entry.offeredScope
       const scope = offered.type === 'file-dir'
@@ -816,11 +835,18 @@ export class ApprovalManager {
       entry.finish({ decision: 'allow', source: 'manual-once', reason: '用户单次允许', scriptMode, scope: resultScope?.type })
       return { ok: true, action, requestId: entry.id, scope: resultScope?.type, scriptMode }
     }
-    if (action === 'session') {
+    if (action === 'session' || action === 'session-program') {
       const added = this.addSessionEntry(sid, { ...cleanEntry, label })
       entry.state.sessionWhitelist.push(added)
-      entry.finish({ decision: 'allow', source: 'manual-session', reason: '用户本会话允许', scriptMode, scope: resultScope?.type })
-      return { ok: true, action, requestId: entry.id, scope: resultScope?.type, scriptMode }
+      entry.finish({
+        decision: 'allow', source: isProgramGrant ? 'manual-session-program' : 'manual-session',
+        reason: isProgramGrant ? '用户本会话允许该程序' : '用户本会话允许',
+        scriptMode, scope: resultScope?.type,
+      })
+      return {
+        ok: true, action, requestId: entry.id, scope: resultScope?.type, scriptMode,
+        wholeProgram: isProgramGrant, program: cleanEntry.program,
+      }
     }
     // permanent: persist first; only finish the pending request after the write succeeds
     const current = this.currentConfig()
@@ -829,8 +855,15 @@ export class ApprovalManager {
     if (!next.some(item => ruleKey(item) === key)) next.push(cleanEntry)
     await this.persist({ whitelist: next })
     entry.state.whitelist = dedupeRules([...entry.state.whitelist, cleanEntry])
-    entry.finish({ decision: 'allow', source: 'manual-permanent', reason: '用户永久允许', scriptMode, scope: resultScope?.type })
-    return { ok: true, action, requestId: entry.id, scope: resultScope?.type, scriptMode }
+    entry.finish({
+      decision: 'allow', source: isProgramGrant ? 'manual-permanent-program' : 'manual-permanent',
+      reason: isProgramGrant ? '用户永久允许该程序' : '用户永久允许',
+      scriptMode, scope: resultScope?.type,
+    })
+    return {
+      ok: true, action, requestId: entry.id, scope: resultScope?.type, scriptMode,
+      wholeProgram: isProgramGrant, program: cleanEntry.program,
+    }
   }
 
   dispose() {

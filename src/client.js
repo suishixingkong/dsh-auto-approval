@@ -35,6 +35,9 @@ window.__ModuleLoader__.load({
       'approval.allowOnce': '单次允许',
       'approval.allowSession': '本会话内允许',
       'approval.allowPermanent': '永久允许',
+      'approval.allowSessionProgram': '本会话允许该程序',
+      'approval.allowPermanentProgram': '永久允许该程序',
+      'approval.programHint': '“本会话允许该程序”与“永久允许该程序”会以程序名＋参数 * 直接放行该程序的所有操作（脚本程序使用全量模式）；黑名单与访问权限拒绝仍然优先。',
       'approval.permanentHint': '“本会话内允许”会进入会话信息面板；“永久允许”会写入插件永久白名单。单次允许不会记录。',
       'approval.error': '提交失败',
       'approval.pollError': '无法获取待审批状态，请重试：',
@@ -182,6 +185,9 @@ window.__ModuleLoader__.load({
       'approval.allowOnce': 'Allow once',
       'approval.allowSession': 'Allow in this session',
       'approval.allowPermanent': 'Allow permanently',
+      'approval.allowSessionProgram': 'Allow this program for session',
+      'approval.allowPermanentProgram': 'Allow this program permanently',
+      'approval.programHint': '"Allow this program" grants the program name with argument * so every operation of that program is directly allowed (scripts use full mode); the blacklist and access-rule denials still take precedence.',
       'approval.permanentHint': 'Session allows appear in the session panel; permanent allows enter the permanent whitelist. Once allows are not recorded.',
       'approval.error': 'Could not submit',
       'approval.pollError': 'Could not fetch pending approvals. Retry? ',
@@ -696,6 +702,14 @@ window.__ModuleLoader__.load({
       mainButtons.push(h('button', { key: 'once', type: 'button', className: 'aa-btn aa-btn-primary', disabled: busy, onClick: () => submit('allow-once', isScript ? { scriptMode } : undefined) }, t('approval.allowOnce')))
       mainButtons.push(h('button', { key: 'session', type: 'button', className: 'aa-btn', disabled: busy, onClick: () => submit('allow-session', isScript ? { scriptMode } : undefined) }, t('approval.allowSession')))
       mainButtons.push(h('button', { key: 'permanent', type: 'button', className: 'aa-btn', disabled: busy || !canPersist, onClick: () => submit('allow-permanent', isScript ? { scriptMode } : undefined) }, t('approval.allowPermanent')))
+      mainButtons.push(h('button', {
+        key: 'session-program', type: 'button', className: 'aa-btn', 'data-approval-choice': 'allow-session-program',
+        disabled: busy, onClick: () => submit('allow-session-program'),
+      }, t('approval.allowSessionProgram')))
+      mainButtons.push(h('button', {
+        key: 'permanent-program', type: 'button', className: 'aa-btn', 'data-approval-choice': 'allow-permanent-program',
+        disabled: busy || !canPersist, onClick: () => submit('allow-permanent-program'),
+      }, t('approval.allowPermanentProgram')))
 
       return h('div', { className: 'aa-root aa-card', 'data-dsh-auto-approval': 'approval-card', 'data-request-id': item.id, role: 'region', 'aria-label': t('approval.title') },
         h('div', { className: 'aa-head' },
@@ -720,6 +734,7 @@ window.__ModuleLoader__.load({
         h('p', { className: 'aa-note' }, t('approval.permanentHint')),
         busy ? h('p', { className: 'aa-note' }, t('approval.submitting')) : null,
         error ? h('p', { className: 'aa-error', role: 'alert' }, t('approval.error') + '：' + error) : null,
+        h('p', { className: 'aa-note' }, t('approval.programHint')),
         h('div', { className: 'aa-actions' }, ...mainButtons),
       )
     }
@@ -1417,6 +1432,7 @@ window.__ModuleLoader__.load({
             notice ? h('span', { className: notice.kind === 'error' ? 'aa-error' : 'aa-success', role: notice.kind === 'error' ? 'alert' : 'status' }, notice.text) : null,
           ),
         ),
+        h(AccessRuleEditor, { entries: config.accessRules || [], t, onConfig: onConfigFromEditor }),
         h(RuleEditor, { listName: 'whitelist', entries: config.whitelist || [], t, onConfig: onConfigFromEditor }),
         h(RuleEditor, { listName: 'blacklist', entries: config.blacklist || [], t, onConfig: onConfigFromEditor }),
         error ? h('p', { className: 'aa-error', role: 'alert' }, error) : null,
@@ -1432,6 +1448,7 @@ window.__ModuleLoader__.load({
         h('span', { className: 'aa-badge aa-badge-primary' }, t('level.' + config.level)),
         h('span', { className: 'aa-badge' }, t('config.summaryWhitelist') + ' ' + (config.whitelist || []).length),
         h('span', { className: 'aa-badge' }, t('config.summaryBlacklist') + ' ' + (config.blacklist || []).length),
+        h('span', { className: 'aa-badge' }, t('config.summaryAccess') + ' ' + (config.accessRules || []).length),
         h('span', { className: 'aa-badge' }, config.llmEnabled ? t('config.summaryLlmOn') : t('config.summaryLlmOff')),
       )
     }

@@ -14,7 +14,7 @@ const SYS = WIN ? 'C:\\Windows\\System32\\drivers\\etc\\hosts' : '/etc/hosts'
 const tick = () => new Promise(resolve => setImmediate(resolve))
 
 function makeConfigProxy(store) {
-  const fields = ['level', 'llmEnabled', 'llmUseSessionModel', 'llmProvider', 'llmModel', 'llmTimeoutMs', 'whitelist', 'blacklist']
+  const fields = ['level', 'llmEnabled', 'llmUseSessionModel', 'llmProvider', 'llmModel', 'llmTimeoutMs', 'whitelist', 'blacklist', 'accessRules']
   const config = {}
   for (const key of fields) config[key] = { get: () => store[key] }
   return config
@@ -28,7 +28,7 @@ async function setup(options = {}) {
   process.env.DSH_PROFILE = 'test'
   const store = {
     level: 'low', llmEnabled: false, llmUseSessionModel: true, llmProvider: '', llmModel: '',
-    llmTimeoutMs: 20000, whitelist: [], blacklist: [], ...options,
+    llmTimeoutMs: 20000, whitelist: [], blacklist: [], accessRules: [], ...options,
   }
   const state = { fullAccess: false, nextResult: { kind: 'allow' } }
   const handlers = new Map()
@@ -544,3 +544,53 @@ test('host wiring: access permission API persists rules, allows without LLM, and
   } finally { await h.close() }
 })
 
+test('host wiring: manual program-wide session and permanent allow persist program + *', async () => {
+  const h = await setup()
+  try {
+    await h.preExecute({ name: 'read', arguments: { file_path: OUTSIDE }, callId: 'prog-1' })
+    const firstP = h.requestApproval({ name: 'read', callId: 'prog-1', reason: 'program session test' })
+    let pending = await pendingOf(h)
+    assert.equal(pending.length, 1)
+    const sessionDecision = await h.api('/decide', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionId: 'session-1', requestId: pending[0].id, action: 'allow-session-program' }),
+    })
+    assert.equal(sessionDecision.status, 200)
+    assert.equal(sessionDecision.body.wholeProgram, true)
+    assert.equal(sessionDecision.body.program, 'read')
+    assert.equal(await firstP, 'allowed-once')
+    const sessionEntry = sessionDecision.body.state.sessionWhitelist[0]
+    assert.equal(sessionEntry.program, 'read')
+    assert.equal(sessionEntry.params, '*')
+    assert.equal(sessionEntry.scriptMode, undefined)
+
+    const otherRead = path.join(path.dirname(OUTSIDE), 'other-notes.txt')
+    await h.preExecute({ name: 'read', arguments: { file_path: otherRead }, callId: 'prog-2' })
+    assert.equal(await h.requestApproval({ name: 'read', callId: 'prog-2', arguments: {} }), 'allowed-once')
+    assert.equal((await pendingOf(h)).length, 0)
+    const afterRead = await h.api('/state?sessionId=session-1')
+    assert.equal(afterRead.body.sessionWhitelist[0].useCount, 1)
+
+    await h.preExecute({ name: 'write', arguments: { file_path: OUTSIDE, content: 'x' }, callId: 'prog-3' })
+    const writeP = h.requestApproval({ name: 'write', callId: 'prog-3', reason: 'program permanent test' })
+    pending = await pendingOf(h)
+    assert.equal(pending.length, 1)
+    const permanentDecision = await h.api('/decide', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionId: 'session-1', requestId: pending[0].id, action: 'allow-permanent-program' }),
+    })
+    assert.equal(permanentDecision.status, 200)
+    assert.equal(permanentDecision.body.wholeProgram, true)
+    assert.equal(permanentDecision.body.program, 'write')
+    assert.equal(await writeP, 'allowed-once')
+    assert.equal(h.store.whitelist.length, 1)
+    assert.equal(h.store.whitelist[0].program, 'write')
+    assert.equal(h.store.whitelist[0].params, '*')
+    assert.equal(permanentDecision.body.state.config.whitelist.length, 1)
+
+    const otherWrite = path.join(path.dirname(OUTSIDE), 'other-write.txt')
+    await h.preExecute({ name: 'write', arguments: { file_path: otherWrite, content: 'y' }, callId: 'prog-4' })
+    assert.equal(await h.requestApproval({ name: 'write', callId: 'prog-4', arguments: {} }), 'allowed-once')
+    assert.equal((await pendingOf(h)).length, 0)
+  } finally { await h.close() }
+})
