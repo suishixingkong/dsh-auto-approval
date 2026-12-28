@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Rule-based automatic approval for DeepSeek Harness: low/medium/high auto levels, permanent allow/deny lists, session grants, directory/domain/plugin scopes, script ordinary/full modes, and optional LLM review.",
+  "description": "Rule-based automatic approval for DeepSeek Harness: low/medium/high auto levels, file/folder access permissions, permanent allow/deny lists, session and whole-program grants, directory/domain/plugin scopes, script ordinary/full modes, and optional LLM review.",
   "license": "SEE LICENSE IN LICENSE",
   "main": "src/index.js",
   "icon": "icon.svg",
@@ -41,7 +41,7 @@
   },
   "scripts": {
     "test": "node --test \"test/*.test.js\"",
-    "check": "node --check src/index.js && node --check src/client.js && node --check src/manager.js && node --check src/script.js"
+    "check": "node --check src/index.js && node --check src/client.js && node --check src/manager.js && node --check src/script.js && node --check src/access.js && node --check src/paths.js && node --check src/engine.js"
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "^3.19.0"
