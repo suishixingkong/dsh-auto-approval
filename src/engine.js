@@ -1,6 +1,6 @@
 /** Deterministic decision helpers for the approval pipeline. */
 import path from 'node:path'
-import { deletionRootReason, isFilesystemRoot, isInside, privacyPathReason, systemPathReason } from './paths.js'
+import { deletionRootReason, isDshProgramPath, isFilesystemRoot, isInside, privacyPathReason, systemPathReason } from './paths.js'
 import { findRule, matchRule, normalizeRule } from './rules.js'
 import { commandRiskReasons } from './script.js'
 
@@ -79,6 +79,9 @@ export function fileRiskReasons(op, { workspace } = {}) {
   }
   if (modifying || writtenTargets.length > 0) {
     for (const target of writtenTargets) {
+      if (isDshProgramPath(target)) {
+        reasons.push(`修改/创建/删除 DeepSeek Harness 程序目录 ${target}（仅读取可自动放行，写操作需人工审核）`)
+      }
       const reason = systemPathReason(target)
       if (reason) reasons.push(`修改${reason}`)
     }
@@ -260,6 +263,9 @@ export function evaluateAtomic(op, state) {
 /** Whether every parsed subcommand of a script is auto-allowed at the selected level. */
 export function allScriptCommandsAutoAllowed(op, state) {
   if (!Array.isArray(op?.commands) || op.commands.length === 0) return { allowed: false, reason: '未能拆解脚本内的命令' }
+  // Whole-script checks cover dangerous command patterns. Path policies are
+  // evaluated per subcommand below so explicit access rules can override the
+  // default location policy (for example reading a user-allowed .dsh folder).
   const wholeRisks = commandRiskReasons(op, { workspace: state?.workspace })
   if (wholeRisks.length > 0) return { allowed: false, reason: wholeRisks.join('；') }
   for (const command of op.commands) {

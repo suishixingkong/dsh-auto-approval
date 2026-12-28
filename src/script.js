@@ -8,7 +8,7 @@
  * argument tokens, redirects and path-like targets.
  */
 import path from 'node:path'
-import { deletionRootReason, getHomeDir, privacyPathReason, resolveUserPath, scopeDirectoryFor, systemPathReason } from './paths.js'
+import { deletionRootReason, getHomeDir, isDshProgramPath, privacyPathReason, resolveUserPath, scopeDirectoryFor, systemPathReason } from './paths.js'
 
 export const SHELL_PROGRAMS = new Set(['pwsh', 'powershell', 'bash', 'sh', 'zsh', 'cmd', 'shell'])
 
@@ -690,6 +690,10 @@ export function commandRiskReasons(cmd, options = {}) {
       reasons.push(reason)
     }
   }
+  // Whole-script preflight only asks for dangerous command text. Location
+  // policies are checked on each parsed subcommand so path permission rules
+  // can be applied deterministically there.
+  if (options.patternsOnly === true) return [...new Set(reasons)]
   if (cmd.category === 'file') {
     const modifying = cmd.kind === 'write' || cmd.kind === 'delete'
     const targets = new Set([...(cmd.paths ?? []), ...(cmd.allPaths ?? [])])
@@ -708,6 +712,9 @@ export function commandRiskReasons(cmd, options = {}) {
     }
     if (modifying) {
       for (const target of targets) {
+        if (isDshProgramPath(target)) {
+          reasons.push(`修改/创建/删除 DeepSeek Harness 程序目录 ${target}（仅读取可自动放行，写操作需人工审核）`)
+        }
         const sys = systemPathReason(target)
         if (sys) reasons.push(`修改${sys}`)
       }
@@ -719,8 +726,11 @@ export function commandRiskReasons(cmd, options = {}) {
   } else {
     // Non-file commands can still redirect output into protected locations or carry explicit paths.
     const targets = new Set([...(cmd.allPaths ?? []), ...(cmd.paths ?? [])])
-    const looksWrite = /(?:^|\s)(?:>>?|tee\b|out-file\b|set-content\b|add-content\b)/.test(raw)
+    const looksWrite = /(?:^|\s)(?:>>?|tee\b|out-file\b|set-content\b|add-content\b|new-item\b|remove-item\b|copy-item\b|move-item\b|mkdir\b)/i.test(raw)
     for (const target of targets) {
+      if (isDshProgramPath(target) && looksWrite) {
+        reasons.push(`修改/创建/删除 DeepSeek Harness 程序目录 ${target}（仅读取可自动放行，写操作需人工审核）`)
+      }
       const sys = systemPathReason(target)
       if (sys && looksWrite) reasons.push(`修改${sys}`)
       const priv = privacyPathReason(target, workspace)

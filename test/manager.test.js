@@ -19,7 +19,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve))
 function createHarness(overrides = {}, depOverrides = {}) {
   const store = {
     level: 'low', llmEnabled: false, llmUseSessionModel: true, llmProvider: '', llmModel: '',
-    llmTimeoutMs: 20000, whitelist: [], blacklist: [], ...overrides,
+    llmTimeoutMs: 20000, whitelist: [], blacklist: [], accessRules: [], ...overrides,
   }
   const fullAccess = { value: false }
   const judgeCalls = []

@@ -103,7 +103,7 @@ const POSIX_SYSTEM_ROOTS = [
 const PROTECTED_HOME_DIRS = [
   '.ssh', '.gnupg', '.aws', '.azure', '.kube', '.docker', '.config/gcloud', '.config/gh',
   '.config/google-chrome', '.config/chromium', '.config/BraveSoftware', '.mozilla', '.password-store',
-  '.local/share/keyrings', '.local/share/Trash', '.1password', '.bitwarden', '.dsh',
+  '.local/share/keyrings', '.local/share/Trash', '.1password', '.bitwarden',
   'AppData/Local/Google/Chrome', 'AppData/Local/Microsoft/Edge', 'AppData/Local/BraveSoftware',
   'AppData/Roaming/Mozilla/Firefox', 'AppData/Roaming/Microsoft/Credentials',
   'AppData/Local/Microsoft/Credentials', 'AppData/Roaming/Thunderbird',
@@ -115,6 +115,53 @@ const PROTECTED_HOME_DIRS = [
   'Documents', 'Downloads', 'Pictures', 'Videos', 'Music', 'OneDrive', 'Dropbox',
   'Library/Mail', 'Library/Messages', 'Library/Safari', 'Library/Keychains', 'Library/Cookies',
 ]
+
+/** DSH data that stays private even though the rest of ~/.dsh is ordinary user data. */
+const DSH_PROTECTED_CONFIG_FILES = new Set(['cordis.patch.yml', '.credentials.yaml'])
+
+/** Whether target is inside the user's ~/.dsh directory. */
+function isInsideDshHome(resolved) {
+  return isInside(path.resolve(homeDir(), '.dsh'), resolved)
+}
+
+/**
+ * Privacy exceptions under the user's ~/.dsh directory. The .dsh folder itself
+ * is ordinary configuration data, but session history, profile patch files and
+ * credentials remain private.
+ */
+export function dshPrivacyExceptionReason(target) {
+  if (typeof target !== 'string' || target.trim() === '') return undefined
+  const resolved = path.resolve(expandHome(target))
+  if (!isInsideDshHome(resolved)) return undefined
+  const sessions = path.resolve(homeDir(), '.dsh', 'sessions')
+  if (isInside(sessions, resolved)) return '个人隐私目录 .dsh\\sessions'
+  const base = path.basename(resolved).toLowerCase()
+  if (DSH_PROTECTED_CONFIG_FILES.has(base)) {
+    return base === 'cordis.patch.yml' ? '个人隐私配置文件 cordis.patch.yml' : '个人隐私凭据文件 .credentials.yaml'
+  }
+  return undefined
+}
+
+/**
+ * Whether target lies in a DeepSeek Harness program directory. The desktop app
+ * may be installed under any drive's Program Files or a per-user Programs dir;
+ * unlike other program locations, its files are readable under medium/high
+ * auto approval. Mutations are still held for manual approval by the engine.
+ */
+export function isDshProgramPath(target) {
+  if (typeof target !== 'string' || target.trim() === '') return false
+  const resolved = path.resolve(expandHome(target))
+  if (IS_WIN) {
+    if (/^[a-z]:\\(?:program files|program files \(x86\))\\deepseek harness(?:\\|$)/i.test(resolved)) return true
+    const localPrograms = process.env.LOCALAPPDATA
+      ? path.resolve(process.env.LOCALAPPDATA, 'Programs', 'DeepSeek Harness')
+      : path.resolve(homeDir(), 'AppData', 'Local', 'Programs', 'DeepSeek Harness')
+    return isInside(localPrograms, resolved)
+  }
+  return resolved === '/opt/DeepSeek Harness'
+    || isInside('/opt/DeepSeek Harness', resolved)
+    || isInside('/Applications/DeepSeek Harness.app', resolved)
+}
 
 const SENSITIVE_BASENAME_PATTERNS = [
   /^\.env(\..+)?$/i,
@@ -135,6 +182,7 @@ const SENSITIVE_BASENAME_PATTERNS = [
 export function systemPathReason(target) {
   if (typeof target !== 'string' || target.trim() === '') return undefined
   const resolved = path.resolve(expandHome(target))
+  if (isDshProgramPath(resolved)) return undefined
   if (IS_WIN) {
     const parsed = path.parse(resolved)
     if (pathKey(resolved) === pathKey(parsed.root)) return `系统盘根目录 ${resolved}`
@@ -158,6 +206,10 @@ export function systemPathReason(target) {
 export function privacyPathReason(target, workspace) {
   if (typeof target !== 'string' || target.trim() === '') return undefined
   const resolved = path.resolve(expandHome(target))
+  // Session data, cordis.patch.yml and .credentials.yaml remain private even
+  // when they happen to sit inside the current workspace under ~/.dsh.
+  const dshException = dshPrivacyExceptionReason(resolved)
+  if (dshException) return dshException
   if (workspace && isInside(workspace, resolved)) return undefined
   const home = path.resolve(homeDir())
   const base = path.basename(resolved)
