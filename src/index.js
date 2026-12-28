@@ -30,6 +30,14 @@ const RuleSchema = z.object({
   scope: ScopeSchema.default(undefined),
 })
 
+const AccessRuleSchema = z.object({
+  path: z.string().default(''),
+  target: z.union(['file', 'folder']).default('folder'),
+  permissions: z.array(z.union(['read', 'modify', 'create', 'delete'])),
+  permission: z.union(['read', 'modify', 'create', 'delete']),
+  effect: z.union(['allow', 'deny']).default('allow'),
+})
+
 export const Config = z.object({
   level: z.union(['low', 'medium', 'high']).default('low').volatile(),
   llmEnabled: z.boolean().default(false).volatile(),
@@ -39,6 +47,7 @@ export const Config = z.object({
   llmTimeoutMs: z.number().default(20000).volatile(),
   whitelist: z.array(RuleSchema).default([]).volatile(),
   blacklist: z.array(RuleSchema).default([]).volatile(),
+  accessRules: z.array(AccessRuleSchema).default([]).volatile(),
 })
 
 function fieldValue(config, key, fallback) {
@@ -190,6 +199,7 @@ export function apply(ctx, config) {
     llmTimeoutMs: Number(fieldValue(config, 'llmTimeoutMs', 20000)),
     whitelist: fieldValue(config, 'whitelist', []),
     blacklist: fieldValue(config, 'blacklist', []),
+    accessRules: fieldValue(config, 'accessRules', []),
   })
 
   const canPersist = () => {
@@ -308,6 +318,14 @@ export function apply(ctx, config) {
           info: { name: 'AutoApprovalBlacklist', code: 'AUTO_APPROVAL_BLACKLIST' },
         }
       }
+      const accessDenied = manager.accessDenialFor(op, { accessRules: manager.currentConfig().accessRules })
+      if (accessDenied) {
+        return {
+          kind: 'deny',
+          reason: `[自动审批] ${accessDenied.reason}`,
+          info: { name: 'AutoApprovalAccessDenied', code: 'AUTO_APPROVAL_ACCESS_DENIED' },
+        }
+      }
     }
     try {
       if (isFullAccess(agent)) return { kind: 'allow' }
@@ -340,6 +358,7 @@ export function apply(ctx, config) {
         if (agent?.session && isFullAccess(agent)) {
           const op = manager.operationForRequest(request)
           if (blacklistDeep(op, manager.currentConfig().blacklist)) return 'rejected'
+          if (manager.accessDenialFor(op, { accessRules: manager.currentConfig().accessRules })) return 'rejected'
           return 'allowed-once'
         }
       } catch {}
@@ -480,6 +499,36 @@ export function apply(ctx, config) {
         }
       },
     }), 'dsh-auto-approval: rules route')
+
+    fiber.effect(() => webServer.register({
+      kind: 'exact',
+      path: `${ROUTE_PREFIX}/access`,
+      handler: async (req, res) => {
+        if (!guard(req, res)) return
+        if (req.method !== 'POST') { sendJson(res, 405, { ok: false, code: 'method', error: 'POST only' }); return }
+        let body
+        try { body = JSON.parse((await readBody(req)) || '{}') } catch { sendJson(res, 400, { ok: false, code: 'invalid', error: '请求 JSON 无效' }); return }
+        try {
+          if (body?.action === 'add') {
+            await manager.addAccessRule({
+              path: body.rule?.path,
+              target: body.rule?.target,
+              permissions: body.rule?.permissions,
+              permission: body.rule?.permission,
+              effect: body.rule?.effect,
+            })
+          } else if (body?.action === 'remove') {
+            await manager.removeAccessRule(body.key)
+          } else {
+            throw new Error('未知的访问权限规则操作')
+          }
+          sendJson(res, 200, { ok: true, config: manager.configForClient() })
+        } catch (err) {
+          const info = errorInfo(err)
+          sendJson(res, info.status, info.body)
+        }
+      },
+    }), 'dsh-auto-approval: access route')
   }
 
   try {

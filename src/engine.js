@@ -3,6 +3,7 @@ import path from 'node:path'
 import { deletionRootReason, isDshProgramPath, isFilesystemRoot, isInside, privacyPathReason, systemPathReason } from './paths.js'
 import { findRule, matchRule, normalizeRule } from './rules.js'
 import { commandRiskReasons } from './script.js'
+import { evaluateAccess } from './access.js'
 
 function unique(values) {
   return [...new Set((values ?? []).filter(Boolean))]
@@ -97,6 +98,11 @@ export function fileRiskReasons(op, { workspace } = {}) {
 /** Whether an atomic operation is allowed by the selected automatic level. */
 export function autoAllowed(op, state) {
   if (!op) return { allowed: false, reason: '未知操作' }
+  // User-configured path permissions are explicit: deny always wins, while an
+  // allow for every concrete target/action short-circuits the default level.
+  const access = evaluateAccess(op, state?.accessRules)
+  if (access.decision === 'deny') return { allowed: false, reason: access.reason }
+  if (access.decision === 'allow') return { allowed: true, reason: access.reason }
   const level = state?.level === 'medium' || state?.level === 'high' ? state.level : 'low'
   const workspace = state?.workspace
   if (op.category === 'file') {
@@ -244,6 +250,12 @@ export function normalScriptGrant(op, state) {
 export function evaluateAtomic(op, state) {
   const blocked = blacklistDeep(op, state?.blacklist)
   if (blocked) return { decision: 'deny', source: 'blacklist', rule: blocked.rule, reason: `命中黑名单：${blocked.rule.program}` }
+  // Explicit path permissions rank above full access and all allowlists:
+  // a configured deny must not be bypassed by a session/full-access preset,
+  // and a fully covering explicit allow bypasses model review as well.
+  const access = evaluateAccess(op, state?.accessRules)
+  if (access.decision === 'deny') return { decision: 'deny', source: 'access-rules', reason: access.reason }
+  if (access.decision === 'allow') return { decision: 'allow', source: 'access-rules', reason: access.reason }
   if (state?.fullAccess === true) return { decision: 'allow', source: 'full-access', reason: 'Harness 完全权限（黑名单除外）' }
   const grant = exactGrant(op, state) ?? scopeGrant(op, state)
   if (grant) {
@@ -266,7 +278,10 @@ export function allScriptCommandsAutoAllowed(op, state) {
   // Whole-script checks cover dangerous command patterns. Path policies are
   // evaluated per subcommand below so explicit access rules can override the
   // default location policy (for example reading a user-allowed .dsh folder).
-  const wholeRisks = commandRiskReasons(op, { workspace: state?.workspace })
+  // Whole-script checks cover dangerous command patterns. Path policies are
+  // evaluated per subcommand below so explicit access rules can override the
+  // default location policy (for example reading a user-allowed .dsh folder).
+  const wholeRisks = commandRiskReasons(op, { workspace: state?.workspace, patternsOnly: true })
   if (wholeRisks.length > 0) return { allowed: false, reason: wholeRisks.join('；') }
   for (const command of op.commands) {
     const blocked = blacklistDeep(command, state?.blacklist)

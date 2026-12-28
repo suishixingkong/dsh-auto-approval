@@ -470,3 +470,77 @@ test('host wiring: GET /state settles stale cards after full access or level cha
     assert.equal(await second, 'allowed-once')
   } finally { await h.close() }
 })
+
+test('host wiring: access permission API persists rules, allows without LLM, and denies even in full access', async () => {
+  const h = await setup({ level: 'medium', llmEnabled: true })
+  try {
+    const initial = await h.api('/state')
+    assert.equal(initial.status, 200)
+    assert.deepEqual(initial.body.config.accessRules, [])
+    let llmCalls = 0
+    const originalPrepareCall = h.services.llm.prepareCall
+    h.services.llm.prepareCall = async (...args) => {
+      llmCalls += 1
+      return originalPrepareCall(...args)
+    }
+    const invalid = await h.api('/access', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'add', rule: { path: SYS, target: 'file', permissions: ['create'], effect: 'allow' } }),
+    })
+    assert.equal(invalid.status, 400)
+    assert.match(invalid.body.error, /仅适用于文件夹/)
+
+    const allowed = await h.api('/access', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'add', rule: { path: SYS, target: 'file', permissions: ['read', 'modify'], effect: 'allow' } }),
+    })
+    assert.equal(allowed.status, 200)
+    assert.equal(allowed.body.config.accessRules.length, 1)
+    assert.equal(allowed.body.config.accessRules[0].path, SYS)
+    assert.deepEqual(allowed.body.config.accessRules[0].permissions, ['read', 'modify'])
+    assert.match(allowed.body.config.accessRules[0].description, /允许.*读取、修改/)
+    assert.equal(h.store.accessRules.length, 1)
+
+    // The explicit allow replaces the normal medium-level system-file denial,
+    // without consulting the model or asking for manual approval.
+    await h.preExecute({ name: 'read', arguments: { file_path: SYS }, callId: 'access-allow' })
+    const allowedResult = h.requestApproval({ name: 'read', callId: 'access-allow', reason: 'allowed by access rule' })
+    assert.equal(await allowedResult, 'allowed-once')
+    assert.equal((await pendingOf(h)).length, 0)
+    assert.equal(llmCalls, 0)
+
+    const deniedAdd = await h.api('/access', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'add', rule: { path: SYS, target: 'file', permissions: ['read'], effect: 'deny' } }),
+    })
+    assert.equal(deniedAdd.status, 200)
+    assert.equal(deniedAdd.body.config.accessRules.length, 2)
+    const duplicate = await h.api('/access', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'add', rule: { path: SYS, target: 'file', permissions: ['read', 'modify'], effect: 'allow' } }),
+    })
+    assert.equal(duplicate.status, 400)
+    assert.match(duplicate.body.error, /已存在/)
+
+    // With both allow and deny applicable, deny wins. Pre-execute rejects it
+    // before the full-access shortcut, and the direct approval wrapper agrees.
+    const preDenied = await h.preExecute({ name: 'read', arguments: { file_path: SYS }, callId: 'access-deny' })
+    assert.equal(preDenied.kind, 'deny')
+    assert.equal(preDenied.info.code, 'AUTO_APPROVAL_ACCESS_DENIED')
+    h.state.fullAccess = true
+    h.approval.config.policy = 'never'
+    const directDenied = await h.approval.request({ agent: h.agent, toolName: 'read', callId: 'access-deny' })
+    assert.equal(directDenied, 'rejected')
+
+    const denyEntry = deniedAdd.body.config.accessRules.find(entry => entry.effect === 'deny')
+    const removedDeny = await h.api('/access', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'remove', key: denyEntry.key }),
+    })
+    assert.equal(removedDeny.status, 200)
+    assert.equal(removedDeny.body.config.accessRules.length, 1)
+    assert.equal(removedDeny.body.config.accessRules[0].effect, 'allow')
+    assert.equal(h.store.accessRules.length, 1)
+  } finally { await h.close() }
+})
+

@@ -485,7 +485,7 @@ function buildRegularCommand(words, redirects, raw, cwd) {
     }
     return {
       category: 'other', kind: 'safe', program, args: fullArgs, paths: [], allPaths: inPaths,
-      urls: [], domains: [], raw, cwd, safe: true, redirects,
+      inPaths, outPaths: [], urls: [], domains: [], raw, cwd, safe: true, redirects,
     }
   }
 
@@ -578,7 +578,7 @@ function buildRegularCommand(words, redirects, raw, cwd) {
   }
   return {
     category: 'other', kind: 'other', program, args: fullArgs, paths: [], allPaths: [...allPaths],
-    urls: [], domains: [], raw, cwd, redirects,
+    inPaths, outPaths, urls: [], domains: [], raw, cwd, redirects,
   }
 }
 

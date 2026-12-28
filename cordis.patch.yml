@@ -13,3 +13,4 @@
         llmTimeoutMs: 20000
         whitelist: []
         blacklist: []
+        accessRules: []

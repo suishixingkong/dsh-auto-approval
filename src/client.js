@@ -103,6 +103,25 @@ window.__ModuleLoader__.load({
       'config.invalidProvider': '提供方和模型不能超过 200 个字符',
       'config.whitelist.title': '永久白名单',
       'config.whitelist.desc': '命中即自动允许。可手动添加程序名与参数正则列表；黑名单优先级更高。',
+      'config.access.title': '文件 / 文件夹访问权限',
+      'config.access.desc': '为文件或文件夹添加一条或多条规则；每条规则可多选读、修改、创建、删除权限，并指定允许或拒绝。多条规则按操作合并、拒绝优先；未命中规则时仍按黑名单、自动级别、名单与模型审批处理。',
+      'config.access.path': '文件或文件夹路径',
+      'config.access.pathPlaceholder': '例如 D:\\A 或 D:\\A\\B.txt（需绝对路径）',
+      'config.access.target': '目标类型',
+      'config.access.target.file': '文件',
+      'config.access.target.folder': '文件夹（含子文件夹）',
+      'config.access.permission': '权限（可多选）',
+      'config.access.read': '读',
+      'config.access.modify': '修改',
+      'config.access.create': '创建',
+      'config.access.delete': '删除',
+      'config.access.effect': '规则效果',
+      'config.access.allow': '允许',
+      'config.access.deny': '拒绝',
+      'config.access.hint': '读 / 修改：对文件夹表示读取或修改文件夹自身及子文件夹内的文件。创建 / 删除：仅适用于文件夹，表示允许或拒绝在文件夹下创建新文件 / 子文件夹，以及删除其下的文件 / 子文件夹。拒绝优先于允许；例如 D:\\A 文件夹允许读、D:\\A\\B 文件拒绝读时，读取 B 被拒绝，读取 D:\\A 下其它文件允许。',
+      'config.access.invalidPath': '请填写绝对路径（例如 D:\\A）',
+      'config.access.fileNoCreateDelete': '创建和删除权限仅适用于文件夹规则',
+      'config.access.noPermission': '请至少选择一项权限（读、修改、创建、删除）',
       'config.blacklist.title': '黑名单',
       'config.blacklist.desc': '最高优先级：命中后直接拒绝，无论自动规则、白名单、模型审批或 Harness 完全权限。',
       'config.program': '程序名',
@@ -137,6 +156,7 @@ window.__ModuleLoader__.load({
       'config.loadError': '配置加载失败',
       'config.summaryWhitelist': '白名单',
       'config.summaryBlacklist': '黑名单',
+      'config.summaryAccess': '访问权限',
       'config.summaryLlmOn': '模型审批：开启',
       'config.summaryLlmOff': '模型审批：关闭',
       'config.collapseList': '收起名单',
@@ -230,6 +250,25 @@ window.__ModuleLoader__.load({
       'config.invalidProvider': 'Provider and model must be at most 200 characters',
       'config.whitelist.title': 'Permanent whitelist',
       'config.whitelist.desc': 'A match is approved automatically. Add program names and semicolon-separated argument regexes manually; the blacklist still takes precedence.',
+      'config.access.title': 'File / folder access permissions',
+      'config.access.desc': 'Add one or more rules to files or folders; each rule can select multiple permissions among read, modify, create and delete and either allow or deny them. Rules combine per operation with deny taking precedence; uncovered operations continue through blacklist, auto level, allowlists and LLM review.',
+      'config.access.path': 'File or folder path',
+      'config.access.pathPlaceholder': 'e.g. D:\\A or D:\\A\\B.txt (absolute path required)',
+      'config.access.target': 'Target type',
+      'config.access.target.file': 'File',
+      'config.access.target.folder': 'Folder (including subfolders)',
+      'config.access.permission': 'Permissions (multi-select)',
+      'config.access.read': 'Read',
+      'config.access.modify': 'Modify',
+      'config.access.create': 'Create',
+      'config.access.delete': 'Delete',
+      'config.access.effect': 'Effect',
+      'config.access.allow': 'Allow',
+      'config.access.deny': 'Deny',
+      'config.access.hint': 'Read / modify on a folder cover the folder itself and files in its subfolders. Create / delete apply only to folders and cover creating new files or subfolders under it and deleting files or subfolders under it. Deny wins over allow: if folder D:\\A allows read while file D:\\A\\B denies read, reading B is denied and reading other files under D:\\A is allowed.',
+      'config.access.invalidPath': 'Enter an absolute path (for example D:\\A)',
+      'config.access.fileNoCreateDelete': 'Create and delete permissions are available for folder rules only',
+      'config.access.noPermission': 'Select at least one permission (read, modify, create, delete)',
       'config.blacklist.title': 'Blacklist',
       'config.blacklist.desc': 'Highest priority: a match is always rejected, regardless of automatic rules, allowlists, LLM approval or Harness full access.',
       'config.program': 'Program name',
@@ -264,6 +303,7 @@ window.__ModuleLoader__.load({
       'config.loadError': 'Could not load configuration',
       'config.summaryWhitelist': 'Whitelist',
       'config.summaryBlacklist': 'Blacklist',
+      'config.summaryAccess': 'Access rules',
       'config.summaryLlmOn': 'LLM review: on',
       'config.summaryLlmOff': 'LLM review: off',
       'config.collapseList': 'Collapse list',
@@ -369,10 +409,13 @@ window.__ModuleLoader__.load({
 .aa-input::placeholder{color:var(--dsw-alias-label-secondary,#5c6270);opacity:.75}
 .aa-add-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:8px;align-items:end}
 .aa-add-row.aa-add-row-black{grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr))}
+.aa-access-path-field{grid-column:span 2}
+.aa-access-permissions-field{grid-column:span 2}
+.aa-check-row{display:flex;flex-wrap:wrap;gap:6px 14px;min-height:34px;align-items:center}
 .aa-add-actions{display:flex;align-items:center;gap:6px}
 .aa-summary{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px}
 .aa-loading{padding:10px 0;color:var(--dsw-alias-label-secondary,#5c6270);font-size:13px}
-@media (max-width:700px){.aa-level-grid{grid-template-columns:1fr}.aa-field-grid{grid-template-columns:1fr}.aa-add-row,.aa-add-row.aa-add-row-black{grid-template-columns:1fr}}
+@media (max-width:700px){.aa-level-grid{grid-template-columns:1fr}.aa-field-grid{grid-template-columns:1fr}.aa-add-row,.aa-add-row.aa-add-row-black{grid-template-columns:1fr}.aa-access-path-field,.aa-access-permissions-field{grid-column:auto}}
 `
 
     function messageOf(error) {
@@ -449,6 +492,7 @@ window.__ModuleLoader__.load({
     // Keep these two small maps in sync with src/rules.js. They power instant
     // feedback in the rule editor; the server remains the final validator.
     const SCRIPT_PROGRAMS = new Set(['pwsh', 'bash', 'sh', 'zsh', 'cmd', 'terminal'])
+    const ACCESS_PERMISSION_VALUES = ['read', 'modify', 'create', 'delete']
     const KNOWN_ARG_COUNTS = {
       read: 1, read_image: 1, write: 1, edit: 1,
       write_file: 1, create_file: 1, modify_file: 1,
@@ -997,6 +1041,208 @@ window.__ModuleLoader__.load({
         h('p', { className: 'aa-note' }, t('config.paramsHint')),
         h('p', { className: 'aa-note' }, t(isWhitelist ? 'config.whitelistExample' : 'config.blacklistExample')),
         h('p', { className: 'aa-note' }, t('config.wildcardExample')),
+        error ? h('p', { className: 'aa-error', role: 'alert' }, error) : null,
+        success ? h('p', { className: 'aa-success', role: 'status' }, success) : null,
+      )
+    }
+
+    function AccessRuleEditor(props) {
+      const { entries, t, onConfig } = props
+      const [rawPath, setRawPath] = useState('')
+      const [target, setTarget] = useState('folder')
+      const [permissions, setPermissions] = useState(['read'])
+      const [effect, setEffect] = useState('allow')
+      const [busy, setBusy] = useState(null)
+      const [error, setError] = useState(null)
+      const [success, setSuccess] = useState(null)
+      const [expandedKeys, setExpandedKeys] = useState(() => new Set())
+      const [listExpanded, setListExpanded] = useState(true)
+
+      const clearMessages = () => { setError(null); setSuccess(null) }
+      const togglePermission = (value, checked) => {
+        setPermissions(prev => {
+          const next = new Set(prev)
+          if (checked) next.add(value)
+          else next.delete(value)
+          return ACCESS_PERMISSION_VALUES.filter(permission => next.has(permission))
+        })
+        clearMessages()
+      }
+      const toggleExpanded = (key) => {
+        setExpandedKeys(prev => {
+          const next = new Set(prev)
+          if (next.has(key)) next.delete(key)
+          else next.add(key)
+          return next
+        })
+      }
+
+      const add = async () => {
+        if (busy !== null) return
+        clearMessages()
+        const cleanPath = rawPath.trim().replace(/^['"]|['"]$/g, '').trim()
+        if (cleanPath === '' || !( /^[A-Za-z]:[\\/]/.test(cleanPath) || /^\\\\/.test(cleanPath) || cleanPath.startsWith('/') || cleanPath.startsWith('~') )) {
+          setError(t('config.access.invalidPath'))
+          return
+        }
+        if (permissions.length === 0) {
+          setError(t('config.access.noPermission'))
+          return
+        }
+        if (target === 'file' && permissions.some(permission => permission === 'create' || permission === 'delete')) {
+          setError(t('config.access.fileNoCreateDelete'))
+          return
+        }
+        setBusy('add')
+        try {
+          const data = await postJson('/access', { action: 'add', rule: { path: cleanPath, target, permissions, effect } })
+          onConfig(data.config)
+          setRawPath('')
+          setPermissions(['read'])
+          setEffect('allow')
+          setListExpanded(true)
+          setSuccess(t('config.added'))
+        } catch (err) {
+          setError(messageOf(err))
+        } finally {
+          setBusy(null)
+        }
+      }
+
+      const remove = async (entry) => {
+        if (busy !== null) return
+        clearMessages()
+        setBusy(entry.key)
+        try {
+          const data = await postJson('/access', { action: 'remove', key: entry.key })
+          onConfig(data.config)
+          setSuccess(t('config.deleted'))
+        } catch (err) {
+          setError(messageOf(err))
+        } finally {
+          setBusy(null)
+        }
+      }
+
+      const targetOptions = [['folder', t('config.access.target.folder')], ['file', t('config.access.target.file')]]
+      const permissionOptions = [
+        ['read', t('config.access.read')],
+        ['modify', t('config.access.modify')],
+        ['create', t('config.access.create')],
+        ['delete', t('config.access.delete')],
+      ]
+      const effectOptions = [['allow', t('config.access.allow')], ['deny', t('config.access.deny')]]
+
+      const fields = [
+        h('div', { key: 'path', className: 'aa-field aa-access-path-field' },
+          h('label', { htmlFor: 'aa-access-path' }, t('config.access.path')),
+          h('input', {
+            id: 'aa-access-path', className: 'aa-input', type: 'text', value: rawPath,
+            placeholder: t('config.access.pathPlaceholder'), autoComplete: 'off', spellCheck: false,
+            'data-access-field': 'path', disabled: busy !== null,
+            onChange: (e) => { setRawPath(e.target.value); clearMessages() },
+            onKeyDown: (e) => { if (e.key === 'Enter') { e.preventDefault(); void add() } },
+          }),
+        ),
+        h('div', { key: 'target', className: 'aa-field' },
+          h('label', { htmlFor: 'aa-access-target' }, t('config.access.target')),
+          h('select', {
+            id: 'aa-access-target', className: 'aa-select', value: target, 'data-access-field': 'target', disabled: busy !== null,
+            onChange: (e) => {
+              const next = e.target.value
+              setTarget(next)
+              if (next === 'file') {
+                setPermissions(prev => {
+                  const kept = prev.filter(permission => permission === 'read' || permission === 'modify')
+                  return kept.length > 0 ? kept : ['read']
+                })
+              }
+              clearMessages()
+            },
+          }, ...targetOptions.map(([value, label]) => h('option', { key: value, value }, label))),
+        ),
+        h('div', { key: 'effect', className: 'aa-field' },
+          h('label', { htmlFor: 'aa-access-effect' }, t('config.access.effect')),
+          h('select', {
+            id: 'aa-access-effect', className: 'aa-select', value: effect, 'data-access-field': 'effect', disabled: busy !== null,
+            onChange: (e) => { setEffect(e.target.value); clearMessages() },
+          }, ...effectOptions.map(([value, label]) => h('option', { key: value, value }, label))),
+        ),
+        h('div', {
+          key: 'permissions', className: 'aa-field aa-access-permissions-field',
+          role: 'group', 'aria-labelledby': 'aa-access-permissions-label',
+        },
+          h('label', { id: 'aa-access-permissions-label' }, t('config.access.permission')),
+          h('div', { className: 'aa-check-row', 'data-access-field': 'permissions' },
+            ...permissionOptions.map(([value, label]) => h('label', { key: value, className: 'aa-check' },
+              h('input', {
+                type: 'checkbox', value, checked: permissions.includes(value),
+                'data-access-permission': value,
+                disabled: busy !== null || (target === 'file' && (value === 'create' || value === 'delete')),
+                onChange: (e) => togglePermission(value, e.target.checked),
+              }),
+              h('span', null, label),
+            )),
+          ),
+        ),
+        h('div', { key: 'addbtn', className: 'aa-add-actions' },
+          h('button', {
+            type: 'button', className: 'aa-btn aa-btn-primary', 'data-access-add': 'true', disabled: busy !== null,
+            onClick: () => void add(),
+          }, busy === 'add' ? t('config.adding') : t('config.add')),
+        ),
+      ]
+
+      const listId = 'aa-access-list'
+      const rows = (entries || []).map((entry, index) => {
+        const entryKey = entry.key || ('idx-' + index)
+        const fullDescription = entry.description || entry.path || ''
+        const expanded = expandedKeys.has(entryKey)
+        const view = ruleEntryView(fullDescription, expanded)
+        const descId = 'aa-access-desc-' + String(entryKey).replace(/[^A-Za-z0-9_-]/g, '-')
+        return h('div', { key: entryKey, className: 'aa-item', 'data-access-key': entry.key },
+          h('div', { className: 'aa-item-main' },
+            h('div', {
+              id: descId, className: 'aa-item-desc' + (view.long && expanded ? ' aa-item-desc-expanded' : ''),
+              'data-entry-text': view.truncated ? 'collapsed' : 'full',
+            }, view.text),
+            view.long ? h('button', {
+              type: 'button', className: 'aa-btn aa-btn-small aa-entry-toggle',
+              'aria-expanded': expanded, 'aria-controls': descId,
+              'aria-label': (expanded ? t('session.collapse') : t('session.expand')) + ' ' + (entry.path || ''),
+              onClick: () => toggleExpanded(entryKey),
+            }, expanded ? t('session.collapse') : t('session.expand')) : null,
+            h('div', { className: 'aa-item-tags' },
+              h('span', { key: 'effect', className: 'aa-badge ' + (entry.effect === 'deny' ? 'aa-badge-error' : 'aa-badge-ok') },
+                entry.effect === 'deny' ? t('config.access.deny') : t('config.access.allow')),
+              ...(Array.isArray(entry.permissions) ? entry.permissions : []).map(permission =>
+                h('span', { key: 'permission-' + permission, className: 'aa-badge' }, t('config.access.' + permission))),
+              h('span', { key: 'target', className: 'aa-badge' }, entry.target === 'file' ? t('config.access.target.file') : t('config.access.target.folder')),
+            ),
+          ),
+          h('button', {
+            type: 'button', className: 'aa-btn aa-btn-small aa-btn-link', disabled: busy !== null,
+            'aria-label': t('config.delete') + ' ' + fullDescription,
+            onClick: () => void remove(entry),
+          }, busy === entry.key ? t('config.deleting') : t('config.delete')),
+        )
+      })
+
+      return h('section', { className: 'aa-section', 'data-access-editor': 'true' },
+        h('div', { className: 'aa-section-head' },
+          h('div', { className: 'aa-section-head-row' },
+            h('h3', { className: 'aa-section-title' }, t('config.access.title') + ' · ' + (entries || []).length),
+            rows.length > 0 ? h('button', {
+              type: 'button', className: 'aa-btn aa-btn-small', 'data-access-list-toggle': 'true',
+              'aria-expanded': listExpanded, 'aria-controls': listId,
+              onClick: () => setListExpanded(expanded => !expanded),
+            }, listExpanded ? t('config.collapseList') : t('config.expandList')) : null,
+          ),
+          h('p', { className: 'aa-section-desc' }, t('config.access.desc')),
+        ),
+        rows.length === 0 ? h('p', { className: 'aa-note' }, t('config.empty')) : h('div', { id: listId, className: 'aa-list', hidden: !listExpanded }, ...rows),
+        h('div', { className: 'aa-add-row aa-add-row-access' }, ...fields),
+        h('p', { className: 'aa-note' }, t('config.access.hint')),
         error ? h('p', { className: 'aa-error', role: 'alert' }, error) : null,
         success ? h('p', { className: 'aa-success', role: 'status' }, success) : null,
       )

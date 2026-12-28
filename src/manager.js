@@ -142,6 +142,7 @@ export class ApprovalManager {
       delete clean.scriptMode
       return clean
     })
+    const accessRules = dedupeAccessRules(asArray(raw.accessRules))
     const timeout = Number(raw.llmTimeoutMs)
     return {
       level: LEVELS.includes(String(raw.level)) ? String(raw.level) : 'low',
@@ -152,6 +153,7 @@ export class ApprovalManager {
       llmTimeoutMs: Number.isFinite(timeout) && timeout >= 1000 ? Math.min(Math.floor(timeout), 120000) : 20000,
       whitelist,
       blacklist,
+      accessRules,
     }
   }
 
@@ -162,6 +164,7 @@ export class ApprovalManager {
       ...cfg,
       whitelist: cfg.whitelist.map(rule => ({ ...rule, key: ruleKey(rule), description: describeRule(rule) })),
       blacklist: cfg.blacklist.map(rule => ({ ...rule, key: ruleKey(rule), description: describeRule(rule) })),
+      accessRules: cfg.accessRules.map(rule => ({ ...rule, key: accessRuleKey(rule), description: describeAccessRule(rule) })),
       canPersist: this.deps.canPersist() === true,
       llmAvailable: this.deps.hasLlm() === true,
     }
@@ -251,6 +254,42 @@ export class ApprovalManager {
     return this.currentConfig()
   }
 
+  async addAccessRule(raw) {
+    const validated = validateAccessRule(raw)
+    if (!validated.ok) throw error(validated.error)
+    const current = this.currentConfig()
+    const key = accessRuleKey(validated.entry)
+    if (current.accessRules.some(item => accessRuleKey(item) === key)) throw error('该访问权限规则已存在')
+    await this.persist({ accessRules: [...current.accessRules, validated.entry] })
+    return this.currentConfig()
+  }
+
+  async removeAccessRule(key) {
+    const current = this.currentConfig()
+    const index = current.accessRules.findIndex(item => accessRuleKey(item) === String(key ?? ''))
+    if (index < 0) throw error('未找到要删除的访问权限规则', 'not-found')
+    const next = current.accessRules.filter((_, i) => i !== index)
+    await this.persist({ accessRules: next })
+    return this.currentConfig()
+  }
+
+  /** First explicit path-permission denial among a script's concrete subcommands. */
+  scriptAccessDenial(op, state) {
+    for (const command of Array.isArray(op?.commands) ? op.commands : []) {
+      const access = evaluateAccess(command, state?.accessRules)
+      if (access.decision === 'deny') return access
+    }
+    return undefined
+  }
+
+  /** Explicit access-rule denial for an atomic operation or any script subcommand. */
+  accessDenialFor(op, state) {
+    const effective = state?.accessRules !== undefined ? state : { accessRules: this.currentConfig().accessRules }
+    if (op?.category === 'script') return this.scriptAccessDenial(op, effective)
+    const access = evaluateAccess(op, effective.accessRules)
+    return access.decision === 'deny' ? access : undefined
+  }
+
   sessionIdOf(agent) {
     const id = agent?.session?.id
     return id === undefined || id === null ? '' : String(id)
@@ -332,6 +371,7 @@ export class ApprovalManager {
     state.level = cfg.level
     state.whitelist = cfg.whitelist
     state.blacklist = cfg.blacklist
+    state.accessRules = cfg.accessRules
     if (callCtx?.sid !== undefined) state.sessionWhitelist = this.sessionRulesFor(callCtx.sid)
     if (callCtx?.agent) {
       try { state.fullAccess = this.deps.isFullAccess(callCtx.agent) === true } catch {}
@@ -359,6 +399,11 @@ export class ApprovalManager {
         const blocked = blacklistDeep(op, state.blacklist)
         if (blocked) {
           entry.finish({ decision: 'deny', source: 'blacklist', reason: `规则更新后命中黑名单：${blocked.rule.program}` })
+          return true
+        }
+        const accessDenial = this.scriptAccessDenial(op, state)
+        if (accessDenial) {
+          entry.finish({ decision: 'deny', source: 'access-rules', reason: accessDenial.reason })
           return true
         }
         if (state.fullAccess) {
@@ -485,6 +530,7 @@ export class ApprovalManager {
       level: cfg.level,
       whitelist: cfg.whitelist,
       blacklist: cfg.blacklist,
+      accessRules: cfg.accessRules,
       sessionWhitelist: this.sessionRulesFor(sid),
       onceScopes: [],
       fullAccess: this.deps.isFullAccess(agent) === true,
@@ -492,6 +538,9 @@ export class ApprovalManager {
     }
     // Requirement 14/15: blacklist first, then Harness full access.
     if (blacklistDeep(op, state.blacklist)) return 'rejected'
+    // Explicit path-permission denials are checked before the full-access
+    // shortcut, including denials on any concrete subcommand of a script.
+    if (this.accessDenialFor(op, state)) return 'rejected'
     if (state.fullAccess) return 'allowed-once'
     const callCtx = { agent, session, sid, req, state, workspace }
     try {
@@ -555,6 +604,10 @@ export class ApprovalManager {
     this.refreshState(state, callCtx)
     const blocked = blacklistDeep(op, state.blacklist)
     if (blocked) return { decision: 'deny', source: 'blacklist', reason: `命中黑名单：${blocked.rule.program}` }
+    // Explicit deny rules apply to every concrete subcommand and rank above
+    // full access, script whitelist grants and LLM review.
+    const accessDenial = this.scriptAccessDenial(op, state)
+    if (accessDenial) return { decision: 'deny', source: 'access-rules', reason: accessDenial.reason }
     if (state.fullAccess) return { decision: 'allow', source: 'full-access', reason: 'Harness 完全权限（黑名单除外）' }
     const full = fullScriptGrant(op, state)
     if (full) {
